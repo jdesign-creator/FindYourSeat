@@ -5,7 +5,11 @@ initializeApp();
 const db=getFirestore();
 
 // Public callable: returns only matching name and seating details, never the full guest list.
-exports.searchGuestByName=onCall({enforceAppCheck:true, maxInstances:10}, async request=>{
+exports.searchGuestByName=onCall({
+  cors: ['https://jdesign-creator.github.io'],
+  enforceAppCheck: true,
+  maxInstances: 10
+}, async request => {
   const name=String(request.data?.name||'').trim();
   if(name.length<2 || name.length>80) throw new HttpsError('invalid-argument','Enter a name between 2 and 80 characters.');
   const normalized=name.toLocaleLowerCase();
