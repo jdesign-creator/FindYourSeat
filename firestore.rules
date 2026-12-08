@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() { return request.auth != null && request.auth.token.admin == true; }
+    // Guest records are private. Public name search is handled by a callable Cloud Function
+    // which returns only matching seating details and requires Firebase App Check.
+    match /guests/{guestId} {
+      allow read, write: if isAdmin();
+    }
+    match /tables/{tableId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+    match /tables/{tableId}/seats/{seatId} {
+      allow read, write: if isAdmin();
+    }
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}

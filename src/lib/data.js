@@ -1,0 +1,83 @@
+import { collection, getDocs, doc, setDoc, getDoc, runTransaction, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { httpsCallable, getFunctions } from 'firebase/functions';
+import { db, app, firebaseReady } from './firebase';
+import demoData from './demo-data.json';
+
+const demoGuests = demoData.guests;
+const demoTables = demoData.tables;
+export async function loadGuests() {
+  if (!firebaseReady) return demoGuests;
+  const snap = await getDocs(collection(db,'guests'));
+  return snap.docs.map(d=>({id:d.id,...d.data()}));
+}
+export async function loadTables() {
+  if (!firebaseReady) return demoTables;
+  const snap = await getDocs(collection(db,'tables'));
+  return snap.docs.map(d=>({id:d.id,...d.data()}));
+}
+export async function searchGuestByName(name) {
+  if (!firebaseReady) {
+    const normalized=name.trim().toLocaleLowerCase();
+    return demoGuests.filter(g=>(g.name||'').toLocaleLowerCase().includes(normalized));
+  }
+  const search = httpsCallable(getFunctions(app), 'searchGuestByName');
+  const result = await search({name:name.trim()});
+  return result.data.matches || [];
+}
+export async function saveImportedData(guests, tables) {
+  if (!firebaseReady) throw new Error('Connect Firebase before importing live guest data.');
+  const occupiedRanges=new Set();
+  for (const guest of guests) {
+    const count=Math.max(1,Number(guest.seatCount||1));
+    const start=Math.max(1,Number(guest.seatNumber||1));
+    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) {
+      const seatKey=`${guest.tableNumber}:${seat}`;
+      if (occupiedRanges.has(seatKey)) throw new Error(`CSV contains overlapping allocations for table ${guest.tableNumber}, seat ${seat}.`);
+      occupiedRanges.add(seatKey);
+    }
+  }
+  const seatRefs=[];
+  for (const guest of guests) {
+    const count=Math.max(1,Number(guest.seatCount||1));
+    const start=Math.max(1,Number(guest.seatNumber||1));
+    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) seatRefs.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),guest});
+  }
+  const existingSeats=await Promise.all(seatRefs.map(item=>getDoc(item.ref)));
+  existingSeats.forEach((snap,i)=>{if(snap.exists()&&snap.data().guestId!==seatRefs[i].guest.id)throw new Error(`An assigned seat already exists in Firebase (${seatRefs[i].guest.tableNumber}, seat). Clear or review the previous import before retrying.`)});
+  const writes=[];
+  for (const table of tables) writes.push({ref:doc(db,'tables',String(table.tableNumber)),data:table,merge:true});
+  for (const guest of guests) {
+    const count=Math.max(1,Number(guest.seatCount||1));
+    const start=Math.max(1,Number(guest.seatNumber||1));
+    writes.push({ref:doc(db,'guests',guest.id),data:{...guest,seatCount:count,nameLower:guest.name.toLocaleLowerCase(),updatedAt:serverTimestamp()},merge:true});
+    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) writes.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),data:{guestId:guest.id,guestName:guest.name,partySeatCount:count,updatedAt:serverTimestamp()},merge:true});
+  }
+  for(let offset=0;offset<writes.length;offset+=450){const batch=writeBatch(db);writes.slice(offset,offset+450).forEach(w=>batch.set(w.ref,w.data,{merge:w.merge}));await batch.commit();}
+}
+export async function saveFloorPlanUrl(url) {
+  if (!firebaseReady) throw new Error('Connect Firebase before saving the floor plan.');
+  await setDoc(doc(db,'settings','event'),{floorPlanUrl:url,updatedAt:serverTimestamp()},{merge:true});
+}
+export async function loadFloorPlanUrl() {
+  if (!firebaseReady) return '/demo-floorplan.png';
+  const snap=await getDoc(doc(db,'settings','event'));
+  return snap.exists()?snap.data().floorPlanUrl||'':'';
+}
+export async function assignWalkIn({name, tableNumber, seatNumber}) {
+  if (!firebaseReady) throw new Error('Connect Firebase before saving assignments.');
+  const guestId = `walkin_${crypto.randomUUID()}`;
+  const tableRef = doc(db,'tables',String(tableNumber));
+  const guestRef = doc(db,'guests',guestId);
+  const seatRef = doc(db,'tables',String(tableNumber),'seats',String(seatNumber));
+  await runTransaction(db, async tx => {
+    const tableSnap = await tx.get(tableRef);
+    const seatSnap = await tx.get(seatRef);
+    if (!tableSnap.exists()) throw new Error('Table not found.');
+    const table = tableSnap.data();
+    if (seatSnap.exists()) throw new Error('That seat has already been assigned. Please choose another.');
+    if (Number(seatNumber)<1 || Number(seatNumber)>Number(table.capacity)) throw new Error('Seat number must be within this table capacity.');
+    tx.set(seatRef,{guestId,guestName:name,updatedAt:serverTimestamp()});
+    tx.set(guestRef,{name,nameLower:name.toLocaleLowerCase(),tableNumber:String(tableNumber),seatNumber:String(seatNumber),seatCount:1,guestType:'walk-in',status:'confirmed',createdAt:serverTimestamp()});
+  });
+  return guestId;
+}
