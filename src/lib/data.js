@@ -63,21 +63,62 @@ export async function loadFloorPlanUrl() {
   const snap=await getDoc(doc(db,'settings','event'));
   return snap.exists()?snap.data().floorPlanUrl||'':'';
 }
-export async function assignWalkIn({name, tableNumber, seatNumber}) {
-  if (!firebaseReady) throw new Error('Connect Firebase before saving assignments.');
+export async function assignWalkIn({ name, tableNumber, seatCount }) {
+  if (!firebaseReady) {
+    throw new Error('Connect Firebase before saving assignments.');
+  }
+
+  const pax = Number(seatCount);
+
+  if (!name?.trim()) {
+    throw new Error('Guest name is required.');
+  }
+
+  if (!Number.isInteger(pax) || pax < 1) {
+    throw new Error('Number of people must be at least 1.');
+  }
+
   const guestId = `walkin_${crypto.randomUUID()}`;
-  const tableRef = doc(db,'tables',String(tableNumber));
-  const guestRef = doc(db,'guests',guestId);
-  const seatRef = doc(db,'tables',String(tableNumber),'seats',String(seatNumber));
+  const tableRef = doc(db, 'tables', String(tableNumber));
+  const guestRef = doc(db, 'guests', guestId);
+  const guestsQuery = query(
+    collection(db, 'guests'),
+    where('tableNumber', '==', String(tableNumber))
+  );
+
   await runTransaction(db, async tx => {
     const tableSnap = await tx.get(tableRef);
-    const seatSnap = await tx.get(seatRef);
-    if (!tableSnap.exists()) throw new Error('Table not found.');
+    const guestsSnap = await tx.get(guestsQuery);
+
+    if (!tableSnap.exists()) {
+      throw new Error('Table not found.');
+    }
+
     const table = tableSnap.data();
-    if (seatSnap.exists()) throw new Error('That seat has already been assigned. Please choose another.');
-    if (Number(seatNumber)<1 || Number(seatNumber)>Number(table.capacity)) throw new Error('Seat number must be within this table capacity.');
-    tx.set(seatRef,{guestId,guestName:name,updatedAt:serverTimestamp()});
-    tx.set(guestRef,{name,nameLower:name.toLocaleLowerCase(),tableNumber:String(tableNumber),seatNumber:String(seatNumber),seatCount:1,guestType:'walk-in',status:'confirmed',createdAt:serverTimestamp()});
+    const capacity = Number(table.capacity || 10);
+
+    const currentPax = guestsSnap.docs.reduce(
+      (total, guestDoc) =>
+        total + Number(guestDoc.data().seatCount || 1),
+      0
+    );
+
+    if (currentPax + pax > capacity) {
+      throw new Error(
+        `This table has only ${Math.max(0, capacity - currentPax)} seats remaining.`
+      );
+    }
+
+    tx.set(guestRef, {
+      name: name.trim(),
+      nameLower: name.trim().toLocaleLowerCase(),
+      tableNumber: String(tableNumber),
+      seatCount: pax,
+      guestType: 'walk-in',
+      status: 'confirmed',
+      createdAt: serverTimestamp()
+    });
   });
+
   return guestId;
 }
