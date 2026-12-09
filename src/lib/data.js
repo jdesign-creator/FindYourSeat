@@ -1,4 +1,4 @@
-import { collection, getDocs, doc, setDoc, getDoc, runTransaction, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, getDoc, runTransaction, serverTimestamp, writeBatch, query, where} from 'firebase/firestore';
 import { httpsCallable, getFunctions } from 'firebase/functions';
 import { db, app, firebaseReady } from './firebase';
 import demoData from './demo-data.json';
