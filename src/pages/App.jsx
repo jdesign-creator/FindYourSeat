@@ -42,7 +42,12 @@ function GuestHome(){
       <form className="search-form" onSubmit={search}><Search size={19}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Enter your full name" aria-label="Guest full name"/><button disabled={loading}>{loading?'Searching…':'Find my table'} <ArrowRight size={15}/></button></form>
       {error&&<div className="inline-message"><AlertCircle size={16}/>{error}</div>}
       {matches.length>0&&!guest&&<div className="match-panel"><p className="match-title">We found {matches.length} matching name{matches.length>1?'s':''}. Select yours:</p>{matches.map(g=><button className="match-row" key={g.id} onClick={()=>setSelected(g)}><span>{g.name}</span><ChevronRight size={17}/></button>)}</div>}
-      {guest&&<div className="result-card"><div className="result-top"><span className="result-star">✦</span><p className="eyebrow">YOUR SEATING ARRANGEMENT</p><h3>{guest.name}</h3><p className="muted">Your place is waiting for you.</p></div><div className="result-details"><div><span>TABLE</span><strong>{guest.tableNumber}</strong></div><div><span>SEATS</span><strong>{guest.seatNumber?(Number(guest.seatCount||1)>1?`${guest.seatNumber}–${Number(guest.seatNumber)+Number(guest.seatCount||1)-1}`:guest.seatNumber):'—'}</strong></div><div><span>GUEST</span><strong>{guest.guestType==='walk-in'?'Guest':'Invited'}</strong></div></div>{table&&<div className="table-hint"><Map size={16}/> Table {table.tableNumber} is highlighted on the seating plan below.</div>}<button className="text-button" onClick={()=>{setSelected(null);setMatches([]);setName('')}}>Search another name</button></div>}
+      {guest&&<div className="result-card"><div className="result-top"><span className="result-star">✦</span><p className="eyebrow">YOUR SEATING ARRANGEMENT</p><h3>{guest.name}</h3><p className="muted">Your place is waiting for you.</p></div><div className="result-details">
+  <div>
+    <span>YOUR TABLE</span>
+    <strong>{guest.tableNumber || 'To be confirmed'}</strong>
+  </div>
+</div>{table&&<div className="table-hint"><Map size={16}/> Table {table.tableNumber} is highlighted on the seating plan below.</div>}<button className="text-button" onClick={()=>{setSelected(null);setMatches([]);setName('')}}>Search another name</button></div>}
     </section>
     <section className="floor-preview"><div><p className="eyebrow">THE RECEPTION</p><h2>Find your way <em>around.</em></h2><p className="muted">A little preview of the room, so you can settle in with ease.</p></div><FloorCanvas src={floorSrc} tables={tables} selected={guest?.tableNumber}/><p className="map-note"><span className="map-dot"/> {guest?'Your table is highlighted in champagne gold.':'Your seating team will be happy to help you find your table.'}</p></section>
     </main><footer><div className="brand"><span className="brand-mark"><Crown size={15}/></span><span>CHAMPAGNE <i>NOIR</i></span></div><p>Made for a night to remember.</p></footer></>
@@ -63,11 +68,61 @@ function Stat({icon,label,value}){return <div className="stat-card"><span classN
 function GuestManagerContent(){const [guests,setGuests]=useState([]),[tables,setTables]=useState([]),[file,setFile]=useState(null),[headers,setHeaders]=useState([]),[rows,setRows]=useState([]),[mapping,setMapping]=useState({name:'',table:'',seat:'',pax:''}),[message,setMessage]=useState(''),[walkName,setWalkName]=useState(''),[walkTable,setWalkTable]=useState(''),[walkSeat,setWalkSeat]=useState('1');const [showAdd,setShowAdd]=useState(false);
  useEffect(()=>{loadGuests().then(setGuests);loadTables().then(t=>{setTables(t);if(t[0])setWalkTable(t[0].tableNumber)})},[]);
  function parseFile(f){setFile(f);setMessage('');Papa.parse(f,{header:true,skipEmptyLines:true,complete:r=>{const h=r.meta.fields||[];setHeaders(h);setRows(r.data);setMapping({name:h.find(x=>/name|guest/i.test(x))||h[1]||h[0]||'',table:h.find(x=>/table/i.test(x))||h[0]||'',seat:h.find(x=>/seat/i.test(x))||'',pax:h.find(x=>/pax|count|people|guest number/i.test(x))||''})},error:e=>setMessage(e.message)})}
- async function importCsv(){if(!mapping.name||!rows.length){setMessage('Select a guest-name column and upload a valid CSV.');return}const valid=rows.filter(r=>r[mapping.name]?.trim()&&(!mapping.table||r[mapping.table]?.trim()));const cursors={};const imported=valid.map((r,i)=>{const table=mapping.table?String(parseInt(r[mapping.table].trim(),10)).padStart(2,'0'):'';const count=Math.max(1,parseInt(mapping.pax?r[mapping.pax]:1,10)||1);const suppliedSeat=mapping.seat?r[mapping.seat]?.trim():'';const start=suppliedSeat?parseInt(suppliedSeat,10):((cursors[table]||0)+1);if(table)cursors[table]=Math.max(cursors[table]||0,start+count-1);return {id:`guest_${Date.now()}_${i}`,name:r[mapping.name].trim(),tableNumber:table,seatNumber:String(start),seatCount:count,guestType:'invited',status:'confirmed'}});const tableNums=[...new Set(imported.map(g=>g.tableNumber).filter(Boolean))];const importedTables=tableNums.map(num=>({id:`t${num}`,tableNumber:num,capacity:10,...getTestTableCoords(num)}));try{await saveImportedData(imported,importedTables);setGuests(await loadGuests());setTables(await loadTables());setMessage(`Successfully imported ${imported.length} guest/group entries representing ${imported.reduce((s,g)=>s+g.seatCount,0)} people.`)}catch(e){setMessage(e.message)}}
+ async function importCsv(){if(!mapping.name||!rows.length){setMessage('Select a guest-name column and upload a valid CSV.');return}const valid=rows.filter(r=>r[mapping.name]?.trim()&&(!mapping.table||r[mapping.table]?.trim()));const imported = valid.map((r, i) => {
+  const table = mapping.table
+    ? String(parseInt(r[mapping.table].trim(), 10)).padStart(2, '0')
+    : '';
+
+  const count = Math.max(
+    1,
+    parseInt(mapping.pax ? r[mapping.pax] : 1, 10) || 1
+  );
+
+  return {
+    id: `guest_${Date.now()}_${i}`,
+    name: r[mapping.name].trim(),
+    tableNumber: table,
+    seatCount: count,
+    guestType: 'invited',
+    status: 'confirmed'
+  };
+});const tableNums=[...new Set(imported.map(g=>g.tableNumber).filter(Boolean))];const importedTables=tableNums.map(num=>({id:`t${num}`,tableNumber:num,capacity:10,...getTestTableCoords(num)}));try{await saveImportedData(imported,importedTables);setGuests(await loadGuests());setTables(await loadTables());setMessage(`Successfully imported ${imported.length} guest/group entries representing ${imported.reduce((s,g)=>s+g.seatCount,0)} people.`)}catch(e){setMessage(e.message)}}
  async function addWalkIn(e){e.preventDefault();try{await assignWalkIn({name:walkName,tableNumber:walkTable,seatNumber:walkSeat});setGuests(await loadGuests());setWalkName('');setMessage('Walk-in guest assigned successfully.');setShowAdd(false)}catch(e){setMessage(e.message)}}
- const availability=tables.map(t=>{const assigned=guests.filter(g=>String(g.tableNumber)===String(t.tableNumber));const used=new Set();assigned.forEach(g=>{const start=Math.max(1,Number(g.seatNumber||1)),count=Math.max(1,Number(g.seatCount||1));for(let n=start;n<start+count;n++)used.add(String(n))});return {...t,used:used.size,freeSeats:Array.from({length:Number(t.capacity||0)},(_,i)=>String(i+1)).filter(n=>!used.has(n))}});return <><div className="page-heading"><div><p className="eyebrow">GUEST DIRECTORY</p><h1>Guest <em>management</em></h1><p className="muted">Import your invitation list and manage every seat.</p></div><button className="gold-button" onClick={()=>setShowAdd(true)}><Plus size={16}/> Add walk-in</button></div>
- <div className="panel import-panel"><div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>Upload guest CSV</h2><p className="muted">Bring your own spreadsheet format. Map the columns before importing.</p></div><FileSpreadsheet className="panel-icon"/></div><label className="upload-zone"><Upload size={22}/><b>{file?file.name:'Choose a CSV file'}</b><span>CSV format · Custom column mapping</span><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&parseFile(e.target.files[0])}/></label>{headers.length>0&&<div className="mapping-grid"><MapField label="Guest name (required)" value={mapping.name} headers={headers} onChange={v=>setMapping({...mapping,name:v})}/><MapField label="Table number" value={mapping.table} headers={headers} onChange={v=>setMapping({...mapping,table:v})}/><MapField label="Seat number (optional)" value={mapping.seat} headers={headers} onChange={v=>setMapping({...mapping,seat:v})}/><MapField label="Number of people / pax" value={mapping.pax} headers={headers} onChange={v=>setMapping({...mapping,pax:v})}/><div className="mapping-actions"><span>{rows.length} rows detected</span><button className="gold-button" onClick={importCsv}>Import guests <ArrowRight size={15}/></button></div></div>}{message&&<div className="inline-message"><AlertCircle size={15}/>{message}</div>}</div>
- <div className="panel"><div className="panel-head"><div><p className="eyebrow">ALL RECORDS</p><h2>Guest list <span className="count-badge">{guests.length}</span></h2></div></div><div className="data-table"><div className="data-row data-head"><span>GUEST NAME</span><span>TYPE</span><span>TABLE</span><span>SEAT</span></div>{guests.map(g=><div className="data-row" key={g.id}><b>{g.name}</b><span className="type-pill">{g.guestType||'invited'}</span><span>{g.tableNumber||'Unassigned'}</span><span>{g.seatNumber?(Number(g.seatCount||1)>1?`${g.seatNumber}–${Number(g.seatNumber)+Number(g.seatCount||1)-1}`:g.seatNumber):'—'}</span></div>)}</div></div>
+ const availability = tables.map(t => {
+  const assigned = guests.filter(
+    g => String(g.tableNumber) === String(t.tableNumber)
+  );
+
+  const used = assigned.reduce(
+    (total, g) => total + Number(g.seatCount || 1),
+    0
+  );
+
+  const capacity = Number(t.capacity || 10);
+  const freePax = Math.max(0, capacity - used);
+
+  return {
+    ...t,
+    used,
+    capacity,
+    freePax
+  };
+});
+<div className="panel import-panel"><div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>Upload guest CSV</h2><p className="muted">Bring your own spreadsheet format. Map the columns before importing.</p></div><FileSpreadsheet className="panel-icon"/></div><label className="upload-zone"><Upload size={22}/><b>{file?file.name:'Choose a CSV file'}</b><span>CSV format · Custom column mapping</span><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&parseFile(e.target.files[0])}/></label>{headers.length>0&&<div className="mapping-grid"><MapField label="Guest name (required)" value={mapping.name} headers={headers} onChange={v=>setMapping({...mapping,name:v})}/><MapField label="Table number" value={mapping.table} headers={headers} onChange={v=>setMapping({...mapping,table:v})}/><MapField label="Seat number (optional)" value={mapping.seat} headers={headers} onChange={v=>setMapping({...mapping,seat:v})}/><MapField label="Number of people / pax" value={mapping.pax} headers={headers} onChange={v=>setMapping({...mapping,pax:v})}/><div className="mapping-actions"><span>{rows.length} rows detected</span><button className="gold-button" onClick={importCsv}>Import guests <ArrowRight size={15}/></button></div></div>}{message&&<div className="inline-message"><AlertCircle size={15}/>{message}</div>}</div>
+ <div className="panel"><div className="panel-head"><div><p className="eyebrow">ALL RECORDS</p><h2>Guest list <span className="count-badge">{guests.length}</span></h2></div></div><div className="data-table">
+  <div className="data-row data-head">
+    <span>GUEST NAME</span>
+    <span>TYPE</span>
+    <span>TABLE NO.</span>
+    <span>RESERVED PAX</span>
+  </div>{guests.map(g => (
+  <div className="data-row" key={g.id}>
+    <b>{g.name}</b>
+    <span className="type-pill">{g.guestType || 'invited'}</span>
+    <span>{g.tableNumber || 'Unassigned'}</span>
+    <span>{Number(g.seatCount || 1)}</span>
+  </div>
+))}</div></div>
  {showAdd&&<div className="modal-backdrop"><form className="modal" onSubmit={addWalkIn}><button type="button" className="modal-close" onClick={()=>setShowAdd(false)}><X/></button><p className="eyebrow">ON-THE-DAY REGISTRATION</p><h2>Add a <em>walk-in guest</em></h2><label>Guest name<input required value={walkName} onChange={e=>setWalkName(e.target.value)} placeholder="Full name"/></label><label>Available table<select required value={walkTable} onChange={e=>setWalkTable(e.target.value)}>{availability.filter(t=>t.freeSeats.length>0).map(t=><option key={t.id} value={t.tableNumber}>Table {t.tableNumber} · {t.freeSeats.length} seats free</option>)}</select></label><label>Available seat<select required value={walkSeat} onChange={e=>setWalkSeat(e.target.value)}>{(availability.find(t=>String(t.tableNumber)===String(walkTable))?.freeSeats||[]).map(seat=><option key={seat} value={seat}>Seat {seat}</option>)}</select></label><button className="gold-button full">Assign seat <Check size={16}/></button></form></div>}</>}
 function GuestManager(){return <Protected active="guests"><GuestManagerContent/></Protected>}
 function MapField({label,value,headers,onChange}){return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">— Not provided —</option>{headers.map(h=><option key={h} value={h}>{h}</option>)}</select></label>}
