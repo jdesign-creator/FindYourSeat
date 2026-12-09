@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, Navigate } from 'react-router-dom';
-import { Search, Crown, ArrowRight, LockKeyhole, LayoutDashboard, Users, Armchair, Map, Upload, LogOut, Plus, X, Check, AlertCircle, Sparkles, ChevronRight, FileSpreadsheet, ScanText, RefreshCw } from 'lucide-react';
+import { Search, Crown, ArrowRight, LockKeyhole, LayoutDashboard, Users, Armchair, Map, Upload, LogOut, Plus, X, Check, AlertCircle, Sparkles, ChevronRight, FileSpreadsheet, ScanText } from 'lucide-react';
 import Papa from 'papaparse';
 import { loadGuests, loadTables, searchGuestByName, saveImportedData, assignWalkIn, saveFloorPlanUrl, loadFloorPlanUrl } from '../lib/data';
 import { auth, firebaseReady } from '../lib/firebase';
@@ -65,12 +65,35 @@ function DashboardContent(){const [guests,setGuests]=useState([]),[tables,setTab
 function Dashboard(){return <Protected active="overview"><DashboardContent/></Protected>}
 function Stat({icon,label,value}){return <div className="stat-card"><span className="stat-icon">{icon}</span><p>{label}</p><strong>{value}</strong></div>}
 
-function GuestManagerContent(){const [guests,setGuests]=useState([]),[tables,setTables]=useState([]),[file,setFile]=useState(null),[headers,setHeaders]=useState([]),[rows,setRows]=useState([]),[mapping,setMapping]=useState({name:'',table:'',seat:'',pax:''}),[message,setMessage]=useState(''),[walkName,setWalkName]=useState(''),[walkTable,setWalkTable]=useState(''),[walkSeat,setWalkSeat]=useState('1');const [showAdd,setShowAdd]=useState(false);
- useEffect(()=>{loadGuests().then(setGuests);loadTables().then(t=>{setTables(t);if(t[0])setWalkTable(t[0].tableNumber)})},[]);
- function parseFile(f){setFile(f);setMessage('');Papa.parse(f,{header:true,skipEmptyLines:true,complete:r=>{const h=r.meta.fields||[];setHeaders(h);setRows(r.data);setMapping({name:h.find(x=>/name|guest/i.test(x))||h[1]||h[0]||'',table:h.find(x=>/table/i.test(x))||h[0]||'',seat:h.find(x=>/seat/i.test(x))||'',pax:h.find(x=>/pax|count|people|guest number/i.test(x))||''})},error:e=>setMessage(e.message)})}
- async function importCsv(){if(!mapping.name||!rows.length){setMessage('Select a guest-name column and upload a valid CSV.');return}const valid=rows.filter(r=>r[mapping.name]?.trim()&&(!mapping.table||r[mapping.table]?.trim()));const imported = valid.map((r, i) => {
-  const table = mapping.table
-    ? String(parseInt(r[mapping.table].trim(), 10)).padStart(2, '0')
+function GuestManagerContent(){const [guests,setGuests]=useState([]),[tables,setTables]=useState([]),[file,setFile]=useState(null),[headers,setHeaders]=useState([]),[rows,setRows]=useState([]),[mapping,setMapping]=useState({name:'',table:'',pax:''}),[message,setMessage]=useState(''); const [walkName, setWalkName] = useState('');const [walkTable, setWalkTable] = useState(''); 
+const [walkPax, setWalkPax] = useState('1');
+const location = useLocation();
+const [showAdd, setShowAdd] = useState(
+  new URLSearchParams(location.search).get('add') === '1'
+);
+useEffect(() => {
+  loadGuests().then(setGuests);
+  loadTables().then(setTables);
+}, []);
+ function parseFile(f){setFile(f);setMessage('');Papa.parse(f,{header:true,skipEmptyLines:true,complete:r=>{const h=r.meta.fields||[];setHeaders(h);setRows(r.data);setMapping({
+  name: h.find(x => /name|guest/i.test(x)) || h[1] || h[0] || '',
+  table: h.find(x => /table/i.test(x)) || '',
+  pax: h.find(x => /pax|count|people|guest number/i.test(x)) || ''
+})},error:e=>setMessage(e.message)})}
+ async function importCsv(){if(!mapping.name||!rows.length){setMessage('Select a guest-name column and upload a valid CSV.');return}
+  const valid = rows.filter(
+  r => r[mapping.name]?.trim());
+                            
+  const imported = valid.map((r, i) => {
+  const rawTable = mapping.table
+  ? (r[mapping.table] || '').trim().replace(/^table\s*/i, '')
+  : '';
+
+const parsedTable = rawTable ? Number(rawTable) : null;
+
+const table =
+  parsedTable !== null && Number.isInteger(parsedTable) && parsedTable > 0
+    ? String(parsedTable).padStart(2, '0')
     : '';
 
   const count = Math.max(
@@ -86,9 +109,76 @@ function GuestManagerContent(){const [guests,setGuests]=useState([]),[tables,set
     guestType: 'invited',
     status: 'confirmed'
   };
-});const tableNums=[...new Set(imported.map(g=>g.tableNumber).filter(Boolean))];const importedTables=tableNums.map(num=>({id:`t${num}`,tableNumber:num,capacity:10,...getTestTableCoords(num)}));try{await saveImportedData(imported,importedTables);setGuests(await loadGuests());setTables(await loadTables());setMessage(`Successfully imported ${imported.length} guest/group entries representing ${imported.reduce((s,g)=>s+g.seatCount,0)} people.`)}catch(e){setMessage(e.message)}}
- async function addWalkIn(e){e.preventDefault();try{await assignWalkIn({name:walkName,tableNumber:walkTable,seatNumber:walkSeat});setGuests(await loadGuests());setWalkName('');setMessage('Walk-in guest assigned successfully.');setShowAdd(false)}catch(e){setMessage(e.message)}}
- const availability = tables.map(t => {
+});
+                            
+const tableNums = [
+  ...new Set(imported.map(g => g.tableNumber).filter(Boolean))
+];
+
+const importedTables = tableNums.map(num => {
+  const existingTable = tables.find(
+    t => String(t.tableNumber) === String(num)
+  );
+
+  return existingTable
+    ? existingTable
+    : {
+        id: `t${num}`,
+        tableNumber: num,
+        capacity: 10,
+        ...getTestTableCoords(num)
+      };
+});
+try{await saveImportedData(imported,importedTables);setGuests(await loadGuests());setTables(await loadTables());setMessage(`Successfully imported ${imported.length} guest/group entries representing ${imported.reduce((s,g)=>s+g.seatCount,0)} people.`)}catch(e){setMessage(e.message)}}
+async function addWalkIn(e) {
+  e.preventDefault();
+
+  const selectedTable = availability.find(
+    t => String(t.tableNumber) === String(walkTable)
+  );
+
+  const pax = Number(walkPax);
+
+  if (!walkName.trim()) {
+  setMessage('Please enter a valid guest name.');
+  return;
+  }
+
+  if (!selectedTable) {
+    setMessage('Please select an available table.');
+    return;
+  }
+
+  if (!Number.isInteger(pax) || pax < 1) {
+    setMessage('Please enter a valid number of people.');
+    return;
+  }
+
+  if (pax > selectedTable.freePax) {
+    setMessage(
+      `Table ${selectedTable.tableNumber} only has ${selectedTable.freePax} seats available.`
+    );
+    return;
+  }
+
+  try {
+    await assignWalkIn({
+      name: walkName.trim(),
+      tableNumber: walkTable,
+      seatCount: pax
+    });
+
+    setGuests(await loadGuests());
+    setWalkName('');
+    setWalkPax('1');
+    setWalkTable('');
+    setMessage('Walk-in guest assigned successfully.');
+    setShowAdd(false);
+  } catch (e) {
+    setMessage(e.message);
+  }
+}
+const availability = tables.map(t => {
   const assigned = guests.filter(
     g => String(g.tableNumber) === String(t.tableNumber)
   );
@@ -108,33 +198,161 @@ function GuestManagerContent(){const [guests,setGuests]=useState([]),[tables,set
     freePax
   };
 });
-<div className="panel import-panel"><div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>Upload guest CSV</h2><p className="muted">Bring your own spreadsheet format. Map the columns before importing.</p></div><FileSpreadsheet className="panel-icon"/></div><label className="upload-zone"><Upload size={22}/><b>{file?file.name:'Choose a CSV file'}</b><span>CSV format · Custom column mapping</span><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&parseFile(e.target.files[0])}/></label>{headers.length>0&&<div className="mapping-grid"><MapField label="Guest name (required)" value={mapping.name} headers={headers} onChange={v=>setMapping({...mapping,name:v})}/><MapField label="Table number" value={mapping.table} headers={headers} onChange={v=>setMapping({...mapping,table:v})}/><MapField label="Seat number (optional)" value={mapping.seat} headers={headers} onChange={v=>setMapping({...mapping,seat:v})}/><MapField label="Number of people / pax" value={mapping.pax} headers={headers} onChange={v=>setMapping({...mapping,pax:v})}/><div className="mapping-actions"><span>{rows.length} rows detected</span><button className="gold-button" onClick={importCsv}>Import guests <ArrowRight size={15}/></button></div></div>}{message&&<div className="inline-message"><AlertCircle size={15}/>{message}</div>}</div>
- <div className="panel"><div className="panel-head"><div><p className="eyebrow">ALL RECORDS</p><h2>Guest list <span className="count-badge">{guests.length}</span></h2></div></div><div className="data-table">
+                               
+return <>                              
+<div className="panel import-panel">
+<div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>Upload guest CSV</h2><p className="muted">Bring your own spreadsheet format. Map the columns before importing.</p></div><FileSpreadsheet className="panel-icon"/></div><label className="upload-zone"><Upload size={22}/><b>{file?file.name:'Choose a CSV file'}</b><span>CSV format · Custom column mapping</span><input type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&parseFile(e.target.files[0])}/></label>{headers.length>0&&<div className="mapping-grid"><MapField label="Guest name (required)" value={mapping.name} headers={headers} onChange={v=>setMapping({...mapping,name:v})}/><MapField label="Table number" value={mapping.table} headers={headers} onChange={v=>setMapping({...mapping,table:v})}/><MapField label="Number of people / pax" value={mapping.pax} headers={headers} onChange={v=>setMapping({...mapping,pax:v})}/><div className="mapping-actions"><span>{rows.length} rows detected</span><button className="gold-button" onClick={importCsv}>Import guests <ArrowRight size={15}/></button></div></div>}{message&&<div className="inline-message"><AlertCircle size={15}/>{message}</div>}</div>
+ <div className="panel"><div className="panel-head"><div><p className="eyebrow">ALL RECORDS</p><h2>Guest list <span className="count-badge">{guests.length}</span></h2></div></div>
+ <div className="data-table">
   <div className="data-row data-head">
     <span>GUEST NAME</span>
     <span>TYPE</span>
-    <span>TABLE NO.</span>
+    <span>TABLE</span>
     <span>RESERVED PAX</span>
-  </div>{guests.map(g => (
-  <div className="data-row" key={g.id}>
-    <b>{g.name}</b>
-    <span className="type-pill">{g.guestType || 'invited'}</span>
-    <span>{g.tableNumber || 'Unassigned'}</span>
-    <span>{Number(g.seatCount || 1)}</span>
   </div>
-))}</div></div>
- {showAdd&&<div className="modal-backdrop"><form className="modal" onSubmit={addWalkIn}><button type="button" className="modal-close" onClick={()=>setShowAdd(false)}><X/></button><p className="eyebrow">ON-THE-DAY REGISTRATION</p><h2>Add a <em>walk-in guest</em></h2><label>Guest name<input required value={walkName} onChange={e=>setWalkName(e.target.value)} placeholder="Full name"/></label><label>Available table<select required value={walkTable} onChange={e=>setWalkTable(e.target.value)}>{availability.filter(t=>t.freeSeats.length>0).map(t=><option key={t.id} value={t.tableNumber}>Table {t.tableNumber} · {t.freeSeats.length} seats free</option>)}</select></label><label>Available seat<select required value={walkSeat} onChange={e=>setWalkSeat(e.target.value)}>{(availability.find(t=>String(t.tableNumber)===String(walkTable))?.freeSeats||[]).map(seat=><option key={seat} value={seat}>Seat {seat}</option>)}</select></label><button className="gold-button full">Assign seat <Check size={16}/></button></form></div>}</>}
+
+  {guests.map(g => (
+    <div className="data-row" key={g.id}>
+      <b>{g.name}</b>
+
+      <span className="type-pill">
+        {g.guestType || 'invited'}
+      </span>
+
+      <span>
+        {g.tableNumber || 'Unassigned'}
+      </span>
+
+      <span>
+        {Number(g.seatCount || 1)} pax
+      </span>
+    </div>
+  ))}
+</div>
+</div>
+  
+{showAdd && (
+  <div className="modal-backdrop">
+    <form className="modal" onSubmit={addWalkIn}>
+      <button type="button" className="modal-close" onClick={() => setShowAdd(false)}> <X /></button>
+      <p className="eyebrow">ON-THE-DAY REGISTRATION</p>
+      <h2> Add a <em>walk-in guest</em> </h2>
+      <label>
+        Guest name
+        <input
+          required
+          value={walkName}
+          onChange={e => setWalkName(e.target.value)}
+          placeholder="Full name"
+        />
+      </label>
+
+      <label>
+        Available table
+        <select
+          required
+          value={walkTable}
+          onChange={e => setWalkTable(e.target.value)}
+        >
+        <option value="">— Please select a table —</option>
+          {availability
+            .filter(t => t.freePax > 0)
+            .map(t => (
+              <option key={t.id} value={t.tableNumber}>
+                Table {t.tableNumber} · {t.freePax} pax available
+              </option>
+            ))}
+        </select>
+      </label>
+
+      <label>
+        Number of people (Pax)
+        <input
+          type="number"
+          required
+          min="1"
+          max={
+            availability.find(
+              t => String(t.tableNumber) === String(walkTable)
+            )?.freePax || 10
+          }
+          value={walkPax}
+          onChange={e => setWalkPax(e.target.value)}
+        />
+      </label>
+
+      <button className="gold-button full">
+        Assign table <Check size={16} />
+      </button>
+    </form>
+  </div>
+)}
+</>;
+}
+  
 function GuestManager(){return <Protected active="guests"><GuestManagerContent/></Protected>}
 function MapField({label,value,headers,onChange}){return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">— Not provided —</option>{headers.map(h=><option key={h} value={h}>{h}</option>)}</select></label>}
 
 function FloorPlanManagerContent(){ const [floorSrc, setFloorSrc] = useState(
   `${import.meta.env.BASE_URL}demo-floorplan.png`
 );const [tables,setTables]=useState([]);const [guests,setGuests]=useState([]);const [selected,setSelected]=useState(null);const [status,setStatus]=useState('');const [busy,setBusy]=useState(false);useEffect(()=>{loadTables().then(setTables);loadGuests().then(setGuests);loadFloorPlanUrl().then(url=>{if(url)setFloorSrc(url)}).catch(()=>{})},[]);
- async function detect(file){setStatus('Reading image and detecting numbered labels…');setBusy(true);const url=URL.createObjectURL(file);setSrc(url);try{if(firebaseReady&&storage){const objectRef=storageRef(storage,`floorplans/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`);await uploadBytes(objectRef,file,{contentType:file.type});const remoteUrl=await getDownloadURL(objectRef);await saveFloorPlanUrl(remoteUrl);setSrc(remoteUrl)}const result=await Tesseract.recognize(url,'eng',{logger:m=>{if(m.status==='recognizing text')setStatus(`Reading labels… ${Math.round((m.progress||0)*100)}%`)}});const words=result.data.words||[];const found=words.filter(w=>/^\d{1,3}$/.test(w.text.trim())&&w.confidence>45).map(w=>({tableNumber:w.text.trim().padStart(2,'0'),capacity:10,x:(w.bbox.x0+w.bbox.x1)/2/result.data.width,y:(w.bbox.y0+w.bbox.y1)/2/result.data.height}));const unique=[...new Map(found.map(t=>[t.tableNumber,t])).values()];setTables(unique.map(t=>({...t,id:`t${t.tableNumber}`})));setStatus(unique.length?`Detected ${unique.length} possible table labels. Review and correct the markers before saving.`:'No confident table numbers found. You can add tables manually.');}catch(e){setStatus('Could not read this image. Try a clearer PNG or JPG.')}finally{setBusy(false)}}
+ async function detect(file){setStatus('Reading image and detecting numbered labels…');setBusy(true);const url=URL.createObjectURL(file);setFloorSrc(url);try{if(firebaseReady&&storage){const objectRef=storageRef(storage,`floorplans/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`);await uploadBytes(objectRef,file,{contentType:file.type});const remoteUrl=await getDownloadURL(objectRef);await saveFloorPlanUrl(remoteUrl);setFloorSrc(remoteUrl);}const result=await Tesseract.recognize(url,'eng',{logger:m=>{if(m.status==='recognizing text')setStatus(`Reading labels… ${Math.round((m.progress||0)*100)}%`)}});const words=result.data.words||[];const found=words.filter(w=>/^\d{1,3}$/.test(w.text.trim())&&w.confidence>45).map(w=>({tableNumber:w.text.trim().padStart(2,'0'),capacity:10,x:(w.bbox.x0+w.bbox.x1)/2/result.data.width,y:(w.bbox.y0+w.bbox.y1)/2/result.data.height}));
+
+const unique = [
+  ...new Map(found.map(t => [t.tableNumber, t])).values()
+];
+
+const detectedTables = unique.map(t => {
+  const existingTable = tables.find(
+    current => String(current.tableNumber) === String(t.tableNumber)
+  );
+
+  return existingTable
+    ? {
+        ...existingTable,
+        ...t,
+        capacity: existingTable.capacity ?? t.capacity,
+        id: `t${t.tableNumber}`
+      }
+    : {
+        ...t,
+        id: `t${t.tableNumber}`
+      };
+});
+
+const detectedNumbers = new Set(
+  detectedTables.map(t => String(t.tableNumber))
+);
+
+setTables([
+  ...detectedTables,
+  ...tables.filter(
+    existing => !detectedNumbers.has(String(existing.tableNumber))
+  )
+]);
+                                                                                                                                                              
+setStatus(unique.length?`Detected ${unique.length} possible table labels. Review and correct the markers before saving.`:'No confident table numbers found. You can add tables manually.');}catch(e){setStatus('Could not read this image. Try a clearer PNG or JPG.')}finally{setBusy(false)}}
  function addTable(){const next=String(Math.max(0,...tables.map(t=>Number(t.tableNumber)||0))+1).padStart(2,'0');setTables([...tables,{id:`t${next}`,tableNumber:next,capacity:10,x:.5,y:.5}]);setSelected(next)}
- function updateTable(key,patch){setTables(tables.map(t=>String(t.tableNumber)===String(key)?{...t,...patch}:t))}
+function updateTable(key, patch) {
+  setTables(tables.map(t => {
+    if (String(t.tableNumber) !== String(key)) {
+      return t;
+    }
+
+    const updatedTable = {
+      ...t,
+      ...patch
+    };
+
+    if (patch.tableNumber !== undefined) {
+      updatedTable.id = `t${patch.tableNumber}`;
+    }
+
+    return updatedTable;
+  }));
+}
  async function save(){try{await saveImportedData([],tables);setStatus('Floor plan table configuration saved to Firestore.')}catch(e){setStatus(e.message)}}
- return <><div className="page-heading"><div><p className="eyebrow">ROOM LAYOUT</p><h1>Floor plan <em>studio</em></h1><p className="muted">A generated test floor plan is preloaded. Upload your real layout later to run OCR detection.</p></div><button className="gold-button" onClick={save}><Check size={16}/> Save layout</button></div><div className="panel floor-upload-panel"><label className="upload-zone compact"><Upload size={21}/><b>Upload floor plan image</b><span>PNG, JPG or WebP · Best with clear, readable table labels<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>e.target.files?.[0]&&detect(e.target.files[0])}/></span></label>{busy&&<div className="progress-line"><i/></div>}{status&&<div className="inline-message"><ScanText size={15}/>{status}</div>}</div><div className="floor-editor-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">INTERACTIVE CANVAS</p><h2>Room layout</h2></div><button className="icon-button" onClick={addTable}><Plus size={17}/> Add table</button></div><FloorCanvas src={src} tables={tables} selected={selected} onSelect={setSelected} editable onPosition={(key,x,y)=>updateTable(key,{x,y})}/><p className="tiny-note">Select a marker to edit it. Drag markers to adjust their position. Automatic detection is a starting point; verify every label.</p></div><div className="panel table-config"><p className="eyebrow">TABLE CONFIGURATION</p><h2>Detected tables <span className="count-badge">{tables.length}</span></h2>{tables.map(t=><button key={t.id} className={`config-row ${String(selected)===String(t.tableNumber)?'selected':''}`} onClick={()=>setSelected(t.tableNumber)}><span className="table-chip">{t.tableNumber}</span><span>Table {t.tableNumber}</span><small>{guests.filter(g=>String(g.tableNumber)===String(t.tableNumber)).reduce((s,g)=>s+Number(g.seatCount||1),0)}/{t.capacity}</small></button>)}{selected&&<div className="selected-config"><label>Table number<input value={tables.find(t=>String(t.tableNumber)===String(selected))?.tableNumber||''} onChange={e=>{const value=e.target.value;updateTable(selected,{tableNumber:value});setSelected(value)}}/></label><label>Seat capacity<input type="number" min="1" value={tables.find(t=>String(t.tableNumber)===String(selected))?.capacity||10} onChange={e=>updateTable(selected,{capacity:Number(e.target.value)})}/></label><button className="text-button danger" onClick={()=>{setTables(tables.filter(t=>String(t.tableNumber)!==String(selected)));setSelected(null)}}>Remove table</button></div>}</div></div></>}
+ return <><div className="page-heading"><div><p className="eyebrow">ROOM LAYOUT</p><h1>Floor plan <em>studio</em></h1><p className="muted">A generated test floor plan is preloaded. Upload your real layout later to run OCR detection.</p></div><button className="gold-button" onClick={save}><Check size={16}/> Save layout</button></div><div className="panel floor-upload-panel"><label className="upload-zone compact"><Upload size={21}/><b>Upload floor plan image</b><span>PNG, JPG or WebP · Best with clear, readable table labels<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>e.target.files?.[0]&&detect(e.target.files[0])}/></span></label>{busy&&<div className="progress-line"><i/></div>}{status&&<div className="inline-message"><ScanText size={15}/>{status}</div>}</div><div className="floor-editor-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">INTERACTIVE CANVAS</p><h2>Room layout</h2></div><button className="icon-button" onClick={addTable}><Plus size={17}/> Add table</button></div><FloorCanvas src={floorSrc} tables={tables} selected={selected} onSelect={setSelected} editable onPosition={(key,x,y)=>updateTable(key,{x,y})}/><p className="tiny-note">Select a marker to edit it. Drag markers to adjust their position. Automatic detection is a starting point; verify every label.</p></div><div className="panel table-config"><p className="eyebrow">TABLE CONFIGURATION</p><h2>Detected tables <span className="count-badge">{tables.length}</span></h2>{tables.map(t=><button key={t.id} className={`config-row ${String(selected)===String(t.tableNumber)?'selected':''}`} onClick={()=>setSelected(t.tableNumber)}><span className="table-chip">{t.tableNumber}</span><span>Table {t.tableNumber}</span><small>{guests.filter(g=>String(g.tableNumber)===String(t.tableNumber)).reduce((s,g)=>s+Number(g.seatCount||1),0)}/{t.capacity}</small></button>)}{selected&&<div className="selected-config"><label>Table number<input value={tables.find(t=>String(t.tableNumber)===String(selected))?.tableNumber||''} onChange={e=>{const value=e.target.value;updateTable(selected,{tableNumber:value});setSelected(value)}}/></label><label>Seat capacity<input type="number" min="1" value={tables.find(t=>String(t.tableNumber)===String(selected))?.capacity||10} onChange={e=>updateTable(selected,{capacity:Number(e.target.value)})}/></label><button className="text-button danger" onClick={()=>{setTables(tables.filter(t=>String(t.tableNumber)!==String(selected)));setSelected(null)}}>Remove table</button></div>}</div></div></>}
 function FloorPlanManager(){return <Protected active="floor"><FloorPlanManagerContent/></Protected>}
 
 export default function App() {
