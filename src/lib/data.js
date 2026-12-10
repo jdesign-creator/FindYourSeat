@@ -44,9 +44,17 @@ export async function saveImportedData(guests, tables) {
   }
   const existingSeats=await Promise.all(seatRefs.map(item=>getDoc(item.ref)));
   existingSeats.forEach((snap,i)=>{if(snap.exists()&&snap.data().guestId!==seatRefs[i].guest.id)throw new Error(`An assigned seat already exists in Firebase (${seatRefs[i].guest.tableNumber}, seat). Clear or review the previous import before retrying.`)});
-  const writes=[];
-  for (const table of tables) writes.push({ref:doc(db,'tables',String(table.tableNumber)),data:table,merge:true});
-  for (const guest of guests) {
+  const writes = [];
+
+for (const table of tables) {
+  writes.push({
+    ref: doc(db, 'tables', String(table.tableNumber)),
+    data: table,
+    merge: true
+  });
+}
+  
+for (const guest of guests) {
     const count=Math.max(1,Number(guest.seatCount||1));
     const start=Math.max(1,Number(guest.seatNumber||1));
     writes.push({ref:doc(db,'guests',guest.id),data:{...guest,seatCount:count,nameLower:guest.name.toLocaleLowerCase(),updatedAt:serverTimestamp()},merge:true});
@@ -69,50 +77,84 @@ export async function assignWalkIn({ name, tableNumber, seatCount }) {
   }
 
   const pax = Number(seatCount);
-
-  if (!name?.trim()) {
+  const guestName = name?.trim();
+  const tableNumberString = String(tableNumber ?? '').trim();
+  
+  if (!guestName) {
     throw new Error('Guest name is required.');
   }
-
+  
+  if (!tableNumberString) {
+    throw new Error('Please select a valid table.');
+  }
+  
   if (!Number.isInteger(pax) || pax < 1) {
     throw new Error('Number of people must be at least 1.');
   }
-
+  
   const guestId = `walkin_${crypto.randomUUID()}`;
-  const tableRef = doc(db, 'tables', String(tableNumber));
+
+  const tableRef = doc(db, 'tables', tableNumberString);
   const guestRef = doc(db, 'guests', guestId);
+
+  // Read current guests outside the transaction.
+  // This is used only to initialize the counter if it is missing.
   const guestsQuery = query(
     collection(db, 'guests'),
-    where('tableNumber', '==', String(tableNumber))
+    where('tableNumber', '==', tableNumberString)
+  );
+
+  const guestsSnap = await getDocs(guestsQuery);
+
+  const existingPax = guestsSnap.docs.reduce(
+    (total, guestDoc) =>
+      total + Number(guestDoc.data().seatCount || 1),
+    0
   );
 
   await runTransaction(db, async tx => {
     const tableSnap = await tx.get(tableRef);
-    const guestsSnap = await tx.get(guestsQuery);
 
     if (!tableSnap.exists()) {
       throw new Error('Table not found.');
     }
 
     const table = tableSnap.data();
-    const capacity = Number(table.capacity || 10);
 
-    const currentPax = guestsSnap.docs.reduce(
-      (total, guestDoc) =>
-        total + Number(guestDoc.data().seatCount || 1),
-      0
-    );
+    const capacity = Number(table.capacity ?? 10);
+  
+    const currentPax =
+      table.reservedPax !== undefined
+        ? Number(table.reservedPax)
+        : existingPax;
+    
+    if (!Number.isFinite(capacity) || capacity < 1) {
+      throw new Error('This table has an invalid capacity.');
+    }
+    
+    if (!Number.isFinite(currentPax) || currentPax < 0) {
+      throw new Error('This table has an invalid occupancy count.');
+    }
 
     if (currentPax + pax > capacity) {
       throw new Error(
-        `This table has only ${Math.max(0, capacity - currentPax)} seats remaining.`
+        `This table has only ${Math.max(
+          0,
+          capacity - currentPax
+        )} seats remaining.`
       );
     }
 
+    // Atomically reserve seats and create the walk-in guest.
+    tx.update(tableRef, {
+      reservedPax: currentPax + pax,
+      updatedAt: serverTimestamp()
+    });
+
     tx.set(guestRef, {
-      name: name.trim(),
-      nameLower: name.trim().toLocaleLowerCase(),
-      tableNumber: String(tableNumber),
+      name: guestName,
+      nameLower: guestName.toLocaleLowerCase(),
+      tableNumber: tableNumberString,
       seatCount: pax,
       guestType: 'walk-in',
       status: 'confirmed',
