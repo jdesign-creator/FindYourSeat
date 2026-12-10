@@ -2,8 +2,8 @@
 @media(max-width:900px){.sidebar{width:205px}.admin-main{padding:0 20px 40px}.stats-grid{grid-template-columns:repeat(2,1fr)}.dashboard-grid,.floor-editor-grid{grid-template-columns:1fr}.table-config{max-height:none}.hero{min-height:540px}}
 @media(max-width:620px){.topbar{height:65px;padding:0 17px}.topbar nav{gap:13px;font-size:10px}.topbar nav>a:first-child{display:none}.admin-link{padding:8px}.hero{min-height:500px}.hero h1{font-size:55px}.search-section{padding:65px 17px 75px}.search-form{padding:7px 7px 7px 12px;gap:8px}.search-form button{padding:12px 10px;font-size:9px}.search-form input{font-size:11px}.result-details{padding:17px 8px}.floor-preview{padding:58px 15px}.floor-canvas{margin-left:-1px;margin-right:-1px}footer{padding:22px 17px}.admin-layout{display:block}.sidebar{width:100%;min-height:0;padding:13px 14px;display:flex;flex-direction:row;align-items:center;gap:6px;border-right:0;border-bottom:1px solid #302c23}.sidebar .brand{padding:0 5px;margin-right:auto;font-size:8px}.sidebar .brand-mark{width:27px;height:27px}.side-label,.sidebar-bottom{display:none}.sidebar>a:not(.brand){font-size:0;padding:10px}.sidebar>a:not(.brand) svg{width:18px;height:18px}.admin-main{padding:0 14px 35px}.admin-top{height:48px}.page-heading{padding:27px 0 20px;gap:10px;align-items:flex-end}.page-heading h1{font-size:38px}.page-heading>.gold-button{padding:11px 10px;font-size:9px;white-space:nowrap}.date-pill{display:none}.stats-grid{gap:8px}.stat-card{padding:14px}.stat-card strong{font-size:29px}.dashboard-grid{gap:10px}.panel{padding:16px}.mapping-grid{grid-template-columns:1fr}.mapping-actions{grid-column:auto}.panel-head{align-items:flex-start}.data-row{grid-template-columns:1.5fr 1fr .8fr .5fr}.login-card{padding:32px 22px}}
 .brand-mark {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   min-width: 36px;
   min-height: 36px;
   flex: 0 0 36px;
@@ -18,8 +18,8 @@
 
 .brand-logo {
   display: block;
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   max-width: 36px;
   max-height: 36px;
   object-fit: contain;
