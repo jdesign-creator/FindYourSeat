@@ -1,124 +1,150 @@
+
 const {onCall, HttpsError} = require('firebase-functions/v2/https');
 const {initializeApp} = require('firebase-admin/app');
-const {getFirestore, FieldPath} = require('firebase-admin/firestore');
+const {getFirestore} = require('firebase-admin/firestore');
 
 initializeApp();
-const db=getFirestore();
-const callableOptions={
+const db = getFirestore();
+
+// Public callable: returns only matching name and seating details,
+// never the full guest list.
+exports.searchGuestByName = onCall({
   cors: ['https://jdesign-creator.github.io'],
   enforceAppCheck: true,
   maxInstances: 10
-};
+}, async request => {
+  const name = String(request.data?.name || '').trim();
 
-exports.deleteGuestRecord = onCall(
-  { enforceAppCheck: true, region: "asia-southeast1" },
-  async (request) => {
-    if (!request.auth || request.auth.token.admin !== true) {
-      throw new HttpsError("permission-denied", "Administrator access required.");
-    }
-
-    const guestId = request.data?.guestId;
-    if (typeof guestId !== "string" || !guestId.trim()) {
-      throw new HttpsError("invalid-argument", "A valid guest ID is required.");
-    }
-
-    const guestRef = db.collection("guests").doc(guestId);
-    const guestSnap = await guestRef.get();
-    if (!guestSnap.exists) {
-      throw new HttpsError("not-found", "Guest record was not found.");
-    }
-
-    await guestRef.delete();
-    return { success: true, deletedId: guestId };
+  if (name.length < 1 || name.length > 80) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Enter a name between 2 and 80 characters.'
+    );
   }
-);
 
-exports.clearAllGuestRecords = onCall(
-  { enforceAppCheck: true, region: "asia-southeast1" },
-  async (request) => {
-    if (!request.auth || request.auth.token.admin !== true) {
-      throw new HttpsError("permission-denied", "Administrator access required.");
-    }
+  const normalized = name.normalize('NFKC').toLocaleLowerCase();
+  const snap = await db.collection('guests').get();
 
-    const guestsRef = db.collection("guests");
-    let deletedCount = 0;
+  const matches = snap.docs
+    .map(d => {
+      const g = d.data();
+      const guestName = String(g.name || '');
 
-    // Keep each batch below Firestore's 500-write limit.
-    while (true) {
-      const snapshot = await guestsRef.limit(400).get();
-      if (snapshot.empty) break;
+      const normalizedGuestName = String(g.nameLower || guestName)
+        .normalize('NFKC')
+        .toLocaleLowerCase();
 
-      const batch = db.batch();
-      snapshot.docs.forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-      deletedCount += snapshot.size;
-    }
+      return {
+        id: d.id,
+        name: guestName,
+        normalizedName: normalizedGuestName,
+        tableNumber: g.tableNumber || '',
+        seatNumber: g.seatNumber || '',
+        seatCount: g.seatCount || 1,
+        guestType: g.guestType || 'invited'
+      };
+    })
+    .filter(g => g.normalizedName.includes(normalized))
+    .slice(0, 8)
+    .map(({normalizedName, ...guest}) => guest);
 
-    return { success: true, deletedCount };
-  }
-);
-
-function requireAdmin(request){
-  if(!request.auth) throw new HttpsError('unauthenticated','Please sign in as an administrator.');
-  if(request.auth.token?.admin!==true) throw new HttpsError('permission-denied','Administrator access required.');
-}
-
-async function deleteSeatDocsForGuestIds(guestIds){
-  let deleted=0;
-  // Firestore "in" queries accept up to 30 values.
-  for(let i=0;i<guestIds.length;i+=30){
-    const chunk=guestIds.slice(i,i+30);
-    const snap=await db.collectionGroup('seats').where('guestId','in',chunk).get();
-    for(let j=0;j<snap.docs.length;j+=400){
-      const batch=db.batch();
-      const docs=snap.docs.slice(j,j+400);
-      docs.forEach(doc=>batch.delete(doc.ref));
-      if(docs.length){await batch.commit();deleted+=docs.length;}
-    }
-  }
-  return deleted;
-}
-
-// Public callable: returns only matching name and seating details, never the full guest list.
-exports.searchGuestByName=onCall(callableOptions, async request => {
-  const name=String(request.data?.name||'').trim();
-  if(name.length<2 || name.length>80) throw new HttpsError('invalid-argument','Enter a name between 2 and 80 characters.');
-  const normalized=name.toLocaleLowerCase();
-  const snap=await db.collection('guests').orderBy('nameLower').startAt(normalized).endAt(normalized+'\uf8ff').limit(8).get();
-  const matches=snap.docs.map(d=>{const g=d.data();return {id:d.id,name:g.name,tableNumber:g.tableNumber||'',seatNumber:g.seatNumber||'',seatCount:g.seatCount||1,guestType:g.guestType||'invited'};});
   return {matches};
 });
 
-// Admin callable: remove one guest record and that guest's assigned seat records.
-exports.deleteGuestRecord=onCall(callableOptions, async request => {
-  requireAdmin(request);
-  const guestId=String(request.data?.guestId||'').trim();
-  if(!guestId || guestId.length>150 || guestId.includes('/')) throw new HttpsError('invalid-argument','A valid guest ID is required.');
-  const guestRef=db.collection('guests').doc(guestId);
-  const guestSnap=await guestRef.get();
-  if(!guestSnap.exists) throw new HttpsError('not-found','This guest record no longer exists.');
-  await deleteSeatDocsForGuestIds([guestId]);
+
+// Admin callable: delete one guest document by its Firestore document ID.
+exports.deleteGuestRecord = onCall({
+  region: 'asia-southeast1',
+  enforceAppCheck: true,
+  maxInstances: 5
+}, async request => {
+
+  if (!request.auth) {
+    throw new HttpsError(
+      'unauthenticated',
+      'You must be signed in as an admin.'
+    );
+  }
+
+  if (request.auth.token.admin !== true) {
+    throw new HttpsError(
+      'permission-denied',
+      'Admin access is required.'
+    );
+  }
+
+  const guestId = String(request.data?.guestId || '').trim();
+
+  if (!guestId || guestId.length > 1500 || guestId.includes('/')) {
+    throw new HttpsError(
+      'invalid-argument',
+      'A valid guest document ID is required.'
+    );
+  }
+
+  const guestRef = db.collection('guests').doc(guestId);
+  const guestSnap = await guestRef.get();
+
+  if (!guestSnap.exists) {
+    throw new HttpsError(
+      'not-found',
+      'Guest record was not found.'
+    );
+  }
+
   await guestRef.delete();
-  return {deleted:true,guestId};
+
+  return {
+    success: true,
+    guestId
+  };
 });
 
-// Admin callable: clear all guest records and their seat assignment documents.
-// Table documents and floor-plan settings are deliberately preserved.
-exports.clearAllGuestRecords=onCall(callableOptions, async request => {
-  requireAdmin(request);
-  let deletedCount=0;
-  while(true){
-    const snap=await db.collection('guests').orderBy(FieldPath.documentId()).limit(400).get();
-    if(snap.empty) break;
-    const ids=snap.docs.map(doc=>doc.id);
-    await deleteSeatDocsForGuestIds(ids);
-    for(let i=0;i<snap.docs.length;i+=400){
-      const batch=db.batch();
-      const docs=snap.docs.slice(i,i+400);
-      docs.forEach(doc=>batch.delete(doc.ref));
-      await batch.commit();
-      deletedCount+=docs.length;
-    }
+
+// Admin callable: delete all guest documents in batches.
+exports.clearAllGuestRecords = onCall({
+  region: 'asia-southeast1',
+  enforceAppCheck: true,
+  maxInstances: 1
+}, async request => {
+
+  if (!request.auth) {
+    throw new HttpsError(
+      'unauthenticated',
+      'You must be signed in as an admin.'
+    );
   }
-  return {deletedCount};
+
+  if (request.auth.token.admin !== true) {
+    throw new HttpsError(
+      'permission-denied',
+      'Admin access is required.'
+    );
+  }
+
+  let deletedCount = 0;
+  const guestsRef = db.collection('guests');
+
+  while (true) {
+    const snap = await guestsRef.limit(400).get();
+
+    if (snap.empty) {
+      break;
+    }
+
+    const batch = db.batch();
+
+    snap.docs.forEach(doc => {
+      batch.delete(doc.ref);
+    });
+
+    await batch.commit();
+
+    deletedCount += snap.size;
+  }
+
+  return {
+    success: true,
+    deletedCount
+  };
 });
