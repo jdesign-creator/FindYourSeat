@@ -31,13 +31,45 @@ function getTestTableCoords(tableNumber){const n=Number(tableNumber);const rows=
 function Header({admin=false}) {return <header className="topbar"><Link to="/" className="brand"><span className="brand-mark"><Crown size={17}/></span><span>CHAMPAGNE <i>NOIR</i></span></Link><nav>{admin?<><Link to="/admin">Dashboard</Link><Link to="/admin/guests">Guests</Link><Link to="/admin/floorplan">Floor plan</Link></>:<a href="#find">Find your table</a>}<Link className="admin-link" to={admin?'/':'/admin/login'}>{admin?'Guest portal':<><LockKeyhole size={13}/> Admin</>}</Link></nav></header>}
 
 function GuestHome(){
+  const [isAdmin,setIsAdmin] = useState(false);
   const [name,setName]=useState(''); const [matches,setMatches]=useState([]); const [selected,setSelected]=useState(null); const [loading,setLoading]=useState(false); const [error,setError]=useState(''); const [tables,setTables]=useState([]); const [floorSrc, setFloorSrc] = useState(
   `${import.meta.env.BASE_URL}demo-floorplan.png`
 );
+  useEffect(()=>{
+    if(!auth) return;
+  
+    const unsubscribe = onAuthStateChanged(auth,async user=>{
+      if(!user){
+        setIsAdmin(false);
+        return;
+      }
+  
+      try{
+        const token = await getIdTokenResult(user);
+        setIsAdmin(token.claims.admin === true);
+      }catch{
+        setIsAdmin(false);
+      }
+    });
+  
+    return unsubscribe;
+  },[]);
+  
   useEffect(()=>{loadTables().then(setTables).catch(()=>{});loadFloorPlanUrl().then(url=>{if(url)setFloorSrc(url)}).catch(()=>{})},[]);
   async function search(e){e.preventDefault();setError('');setSelected(null);if(name.trim().length<2){setError('Please enter at least two characters.');return}setLoading(true);try{const result=await searchGuestByName(name);setMatches(result);if(!result.length)setError('We could not find that name. Please check the spelling or ask our reception team.')}catch{setError('Unable to search right now. Please try again.')}finally{setLoading(false)}}
   const guest=selected; const table=tables.find(t=>String(t.tableNumber)===String(guest?.tableNumber));
-  return <><Header/><main><section className="hero"><div className="hero-ornament">✦</div><p className="eyebrow">A CELEBRATION TO REMEMBER</p><h1>Find Your <em>Place</em><br/>in Our Celebration</h1><p className="hero-copy">We're delighted to have you with us. Discover your table and get ready to celebrate.</p><a className="gold-button" href="#find">Discover your table <ArrowRight size={16}/></a><div className="hero-line"/></section>
+  return <><Header/>
+
+  {isAdmin && (
+    <div className="admin-return-bar">
+      <Link to="/admin" className="gold-button">
+        <LayoutDashboard size={16}/>
+        Admin Dashboard
+      </Link>
+    </div>
+  )}
+    
+    <main><section className="hero"><div className="hero-ornament">✦</div><p className="eyebrow">A CELEBRATION TO REMEMBER</p><h1>Find Your <em>Place</em><br/>in Our Celebration</h1><p className="hero-copy">We're delighted to have you with us. Discover your table and get ready to celebrate.</p><a className="gold-button" href="#find">Discover your table <ArrowRight size={16}/></a><div className="hero-line"/></section>
     <section id="find" className="search-section"><div className="section-kicker"><span/> YOUR EVENING, BEAUTIFULLY PLACED <span/></div><h2>Where are you <em>seated?</em></h2><p className="muted">Enter the name on your invitation to find your table.</p>
       <form className="search-form" onSubmit={search}><Search size={19}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Enter your full name" aria-label="Guest full name"/><button disabled={loading}>{loading?'Searching…':'Find my table'} <ArrowRight size={15}/></button></form>
       {error&&<div className="inline-message"><AlertCircle size={16}/>{error}</div>}
