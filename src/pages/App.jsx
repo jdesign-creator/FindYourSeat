@@ -83,7 +83,7 @@ function GuestHome(){
     setMatches([]);
     setError('');
   
-    if(query.length<2){
+    if(query.length<1){
       return;
     }
   
