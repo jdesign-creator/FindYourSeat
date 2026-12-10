@@ -21,7 +21,10 @@ function FloorCanvas({src,tables=[],selected,onSelect,editable=false,onPosition}
       {img && <KImage image={img} width={w} height={h} listening={false}/>}
       {!img && <><Rect width={w} height={h} fill="#201e19"/><TextPlaceholder width={w} height={h}/></>}
       {tables.map(t=>{const x=(t.x ?? .5)*w,y=(t.y ?? .5)*h,active=String(selected)===String(t.tableNumber);return <Group key={t.tableNumber} x={x} y={y} draggable={editable} onClick={()=>onSelect?.(t.tableNumber)} onTap={()=>onSelect?.(t.tableNumber)} onDragEnd={e=>onPosition?.(t.tableNumber,e.target.x()/w,e.target.y()/h)}>
-        <Circle radius={active?29:25} fill={active?'#e0c58b':'#b99a5d'} opacity={.2}/><Circle radius={19} fill={active?'#e4c98f':'#29251e'} stroke={active?'#f2dba8':'#c3a66d'} strokeWidth={active?3:2}/><KText text={String(t.tableNumber)} fontSize={12} fontStyle="bold" fill={active?'#211d16':'#f0dfb8'} width={44} offsetX={22} align="center" y={-6}/>
+        <Circle radius={active?(w<480?22:29):(w<480?20:25)} fill={active?'#e0c58b':'#b99a5d'} opacity={0.2}/>
+        <Circle radius={active?(w<480?15:19):(w<480?14:19)} fill={active?'#e4c98f':'#29251e'} stroke={active?'#f2dba8':'#c3a66d'} strokeWidth={active?(w<480?2:3):2} />
+        <KText text={String(t.tableNumber)} fontSize={w<480?10:12} fontStyle="bold" fill={active?'#211d16':'#f0dfb8'} width={44} offsetX={22} align="center" y={-6} />
+
       </Group>})}
     </Layer></Stage></div>
 }
@@ -56,9 +59,57 @@ function GuestHome(){
   },[]);
   
   useEffect(()=>{loadTables().then(setTables).catch(()=>{});loadFloorPlanUrl().then(url=>{if(url)setFloorSrc(url)}).catch(()=>{})},[]);
-  async function search(e){e.preventDefault();setError('');setSelected(null);if(name.trim().length<2){setError('Please enter at least two characters.');return}setLoading(true);try{const result=await searchGuestByName(name);setMatches(result);if(!result.length)setError('We could not find that name. Please check the spelling or ask our reception team.')}catch{setError('Unable to search right now. Please try again.')}finally{setLoading(false)}}
+
+  useEffect(()=>{
+    const query=name.trim();
+  
+    const timer=setTimeout(()=>{
+      if(query.length>=2){
+        searchGuestName(query);
+      }else{
+        setMatches([]);
+        setSelected(null);
+        setError('');
+      }
+    },350);
+  
+    return ()=>clearTimeout(timer);
+  },[name]);
+  
+  async function searchGuestName(keyword){
+    const query=keyword.trim();
+  
+    setSelected(null);
+    setMatches([]);
+    setError('');
+  
+    if(query.length<2){
+      return;
+    }
+  
+    setLoading(true);
+  
+    try{
+      const result=await searchGuestByName(query);
+      setMatches(result);
+  
+      if(!result.length){
+        setError('No matching guest found.');
+      }
+    }catch(error){
+      console.error('Guest search error:',error);
+      setError('Unable to search right now. Please try again.');
+    }finally{
+      setLoading(false);
+    }
+  }
+  
+  async function search(e){
+    e.preventDefault();
+    await searchGuestName(name);
+  }
   const guest=selected; const table=tables.find(t=>String(t.tableNumber)===String(guest?.tableNumber));
-  return <><Header/>
+    return <><Header/>
 
   {isAdmin && (
     <div className="admin-return-bar">
@@ -74,12 +125,39 @@ function GuestHome(){
       <form className="search-form" onSubmit={search}><Search size={19}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Enter your full name" aria-label="Guest full name"/><button disabled={loading}>{loading?'Searching…':'Find my table'} <ArrowRight size={15}/></button></form>
       {error&&<div className="inline-message"><AlertCircle size={16}/>{error}</div>}
       {matches.length>0&&!guest&&<div className="match-panel"><p className="match-title">We found {matches.length} matching name{matches.length>1?'s':''}. Select yours:</p>{matches.map(g=><button className="match-row" key={g.id} onClick={()=>setSelected(g)}><span>{g.name}</span><ChevronRight size={17}/></button>)}</div>}
-      {guest&&<div className="result-card"><div className="result-top"><span className="result-star">✦</span><p className="eyebrow">YOUR SEATING ARRANGEMENT</p><h3>{guest.name}</h3><p className="muted">Your place is waiting for you.</p></div><div className="result-details">
-  <div>
-    <span>YOUR TABLE</span>
-    <strong>{guest.tableNumber || 'To be confirmed'}</strong>
-  </div>
-</div>{table&&<div className="table-hint"><Map size={16}/> Table {table.tableNumber} is highlighted on the seating plan below.</div>}<button className="text-button" onClick={()=>{setSelected(null);setMatches([]);setName('')}}>Search another name</button></div>}
+      {guest&&<div className="result-card"><div className="result-top"><span className="result-star">✦</span><p className="eyebrow">YOUR SEATING ARRANGEMENT</p><h3>{guest.name}</h3><p className="muted">Your place is waiting for you.</p></div>
+      
+      <div className="result-details">
+        <div>
+          <span>TABLE</span>
+          <strong>{guest.tableNumber||'—'}</strong>
+        </div>
+      
+        <div>
+          <span>SEATS RESERVED</span>
+          <strong>{Number(guest.seatCount||1)} {Number(guest.seatCount||1)===1?'Person':'People'}</strong>
+        </div>
+      
+        <div>
+          <span>SEAT NUMBER</span>
+          <strong>
+            {guest.seatNumber
+              ? (Number(guest.seatCount||1)>1
+                ? `${guest.seatNumber}–${Number(guest.seatNumber)+Number(guest.seatCount||1)-1}`
+                : guest.seatNumber)
+              : '—'}
+          </strong>
+        </div>
+      
+        <div>
+          <span>GUEST</span>
+          <strong>
+            {guest.guestType==='walk-in'?'Guest':'Invited'}
+          </strong>
+        </div>
+      </div>
+
+      {table&&<div className="table-hint"><Map size={16}/> Table {table.tableNumber} is highlighted on the seating plan below.</div>}<button className="text-button" onClick={()=>{setSelected(null);setMatches([]);setName('')}}>Search another name</button></div>}
     </section>
     <section className="floor-preview"><div><p className="eyebrow">THE RECEPTION</p><h2>Find your way <em>around.</em></h2><p className="muted">A little preview of the room, so you can settle in with ease.</p></div><FloorCanvas src={floorSrc} tables={tables} selected={guest?.tableNumber}/><p className="map-note"><span className="map-dot"/> {guest?'Your table is highlighted in champagne gold.':'Your seating team will be happy to help you find your table.'}</p></section>
     </main><footer><div className="brand"><span className="brand-mark"><Crown size={15}/></span><span>CHAMPAGNE <i>NOIR</i></span></div><p>Made for a night to remember.</p></footer></>
