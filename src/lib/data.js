@@ -26,8 +26,53 @@ export async function searchGuestByName(name) {
 }
 export async function saveImportedData(guests, tables) {
   if (!firebaseReady) throw new Error('Connect Firebase before importing live guest data.');
+    // Automatically allocate sequential seat numbers per table
+  // when the CSV does not provide a seatNumber.
+  const nextSeatByTable = new Map();
+  
+  const normalizedGuests = guests.map(guest => {
+    const tableNumber = String(guest.tableNumber ?? '').trim();
+    const seatCount = Math.max(1, Number(guest.seatCount || 1));
+  
+    if (!tableNumber) {
+      return {
+        ...guest,
+        seatCount
+      };
+    }
+  
+    const providedSeatNumber =
+      guest.seatNumber !== undefined &&
+      guest.seatNumber !== null &&
+      String(guest.seatNumber).trim() !== '';
+  
+    const startSeat = providedSeatNumber
+      ? Number(guest.seatNumber)
+      : (nextSeatByTable.get(tableNumber) || 1);
+  
+    if (!Number.isInteger(startSeat) || startSeat < 1) {
+      throw new Error(
+        `Invalid seat number for guest ${guest.name}.`
+      );
+    }
+  
+    nextSeatByTable.set(
+      tableNumber,
+      Math.max(
+        nextSeatByTable.get(tableNumber) || 1,
+        startSeat + seatCount
+      )
+    );
+  
+    return {
+      ...guest,
+      seatCount,
+      seatNumber: startSeat
+    };
+  });
+  
   const occupiedRanges=new Set();
-  for (const guest of guests) {
+  for (const guest of normalizedGuests) {
     const count=Math.max(1,Number(guest.seatCount||1));
     const start=Math.max(1,Number(guest.seatNumber||1));
     if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) {
@@ -37,7 +82,7 @@ export async function saveImportedData(guests, tables) {
     }
   }
   const seatRefs=[];
-  for (const guest of guests) {
+  for (const guest of normalizedGuests) {
     const count=Math.max(1,Number(guest.seatCount||1));
     const start=Math.max(1,Number(guest.seatNumber||1));
     if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) seatRefs.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),guest});
@@ -54,7 +99,7 @@ for (const table of tables) {
   });
 }
   
-for (const guest of guests) {
+for (const guest of normalizedGuests) {
     const count=Math.max(1,Number(guest.seatCount||1));
     const start=Math.max(1,Number(guest.seatNumber||1));
     writes.push({ref:doc(db,'guests',guest.id),data:{...guest,seatCount:count,nameLower:guest.name.toLocaleLowerCase(),updatedAt:serverTimestamp()},merge:true});
