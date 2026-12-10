@@ -10,6 +10,54 @@ const callableOptions={
   maxInstances: 10
 };
 
+exports.deleteGuestRecord = onCall(
+  { enforceAppCheck: true, region: "asia-southeast1" },
+  async (request) => {
+    if (!request.auth || request.auth.token.admin !== true) {
+      throw new HttpsError("permission-denied", "Administrator access required.");
+    }
+
+    const guestId = request.data?.guestId;
+    if (typeof guestId !== "string" || !guestId.trim()) {
+      throw new HttpsError("invalid-argument", "A valid guest ID is required.");
+    }
+
+    const guestRef = db.collection("guests").doc(guestId);
+    const guestSnap = await guestRef.get();
+    if (!guestSnap.exists) {
+      throw new HttpsError("not-found", "Guest record was not found.");
+    }
+
+    await guestRef.delete();
+    return { success: true, deletedId: guestId };
+  }
+);
+
+exports.clearAllGuestRecords = onCall(
+  { enforceAppCheck: true, region: "asia-southeast1" },
+  async (request) => {
+    if (!request.auth || request.auth.token.admin !== true) {
+      throw new HttpsError("permission-denied", "Administrator access required.");
+    }
+
+    const guestsRef = db.collection("guests");
+    let deletedCount = 0;
+
+    // Keep each batch below Firestore's 500-write limit.
+    while (true) {
+      const snapshot = await guestsRef.limit(400).get();
+      if (snapshot.empty) break;
+
+      const batch = db.batch();
+      snapshot.docs.forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+      deletedCount += snapshot.size;
+    }
+
+    return { success: true, deletedCount };
+  }
+);
+
 function requireAdmin(request){
   if(!request.auth) throw new HttpsError('unauthenticated','Please sign in as an administrator.');
   if(request.auth.token?.admin!==true) throw new HttpsError('permission-denied','Administrator access required.');
