@@ -31,7 +31,14 @@ function FloorCanvas({src,tables=[],selected,onSelect,editable=false,onPosition}
 function TextPlaceholder({width,height}) { return <KText text="Upload a floor plan to begin" x={0} y={height/2-8} width={width} align="center" fill="#8c806b" fontSize={15}/> }
 function getTestTableCoords(tableNumber){const n=Number(tableNumber);const rows={1:[1,2,3,4,5,6,7],2:[8,9,10,11,12,13,14],3:[15,16,17,18,19,20,21],4:[22,23,24,25,26,27,28],5:[29,30,31,32,33,34,35],6:[36,37,38,39,40,41]};const ys=[.22,.35,.48,.60,.73,.85];for(let r=0;r<6;r++){const nums=rows[r+1];const ix=nums.indexOf(n);if(ix>=0){let xs;if(r===1||r===2||r===3)xs=[.11,.23,.34,.65,.75,.84,.93];else if(r===5)xs=[.21,.34,.46,.58,.70,.82];else xs=nums.map((_,i)=>.14+i*(.72/(nums.length-1)));return {x:xs[ix],y:ys[r]}}}return {x:.5,y:.5}}
 
-function Header({admin=false}) {return <header className="topbar"><Link to="/" className="brand"><span className="brand-mark"><img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" /></span><span>JDESIGN <i>STUDIO</i></span></Link><nav>{admin?<><Link to="/admin">Dashboard</Link><Link to="/admin/guests">Guests</Link><Link to="/admin/floorplan">Floor plan</Link></>:<a href="#find">Find your table</a>}<Link className="admin-link" to={admin?'/':'/admin/login'}>{admin?'Guest portal':<><LockKeyhole size={13}/> Admin</>}</Link></nav></header>}
+function Header({admin=false}) {return <header className="topbar">
+  <Link to="/" className="brand">
+    <span className="brand-mark">
+      <img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" />
+    </span>
+    <span>JDESIGN <i>STUDIO</i></span>
+  </Link>
+  <nav>{admin?<><Link to="/admin">Dashboard</Link><Link to="/admin/guests">Guests</Link><Link to="/admin/floorplan">Floor plan</Link></>:<a href="#find">Find your table</a>}<Link className="admin-link" to={admin?'/':'/admin/login'}>{admin?'Guest portal':<><LockKeyhole size={13}/> Admin</>}</Link></nav></header>}
 
 function GuestHome(){
   const [isAdmin,setIsAdmin] = useState(false);
@@ -145,14 +152,28 @@ function GuestHome(){
       {table&&<div className="table-hint"><Map size={16}/> Table {table.tableNumber} is highlighted on the seating plan below.</div>}<button className="text-button" onClick={()=>{setSelected(null);setMatches([]);setName('')}}>Search another name</button></div>}
     </section>
     <section className="floor-preview"><div><p className="eyebrow">THE RECEPTION</p><h2>Find your way <em>around.</em></h2><p className="muted">A little preview of the room, so you can settle in with ease.</p></div><FloorCanvas src={floorSrc} tables={tables} selected={guest?.tableNumber}/><p className="map-note"><span className="map-dot"/> {guest?'Your table is highlighted in champagne gold.':'Your seating team will be happy to help you find your table.'}</p></section>
-    </main><footer><div className="brand"><span className="brand-mark"><img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" /></span><span>JDESIGN <i>STUDIO</i></span></div><p>Made for a night to remember.</p></footer></>
+    </main>
+    <footer>
+      <div className="brand">
+        <span className="brand-mark">
+          <img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" />
+        </span>
+        <span>JDESIGN <i>STUDIO</i></span>
+      </div>
+      <p>Made for a night to remember.</p>
+    </footer></>
 }
 
 function Login(){const nav=useNavigate();const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [err,setErr]=useState('');const [busy,setBusy]=useState(false);
   async function submit(e){e.preventDefault();setErr('');if(!firebaseReady){setErr('Firebase is not configured yet. Add your project settings to the .env file.');return}setBusy(true);try{await signInWithEmailAndPassword(auth,email,password);nav('/admin');}catch(e){setErr('Sign-in failed. Check your email and password, or confirm that your account is enabled.')}finally{setBusy(false)}}
   return <><Header/><main className="login-wrap"><div className="login-card"><span className="brand-mark large"><LockKeyhole/></span><p className="eyebrow">PRIVATE ACCESS</p><h1>Admin <em>sign in</em></h1><p className="muted">Sign in with your authorised administrator account.</p><form onSubmit={submit} className="login-form"><label>Email address<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com"/></label><label>Password<input type="password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Your password"/></label><button className="gold-button full" disabled={busy}>{busy?'Signing in…':'Sign in securely'} <ArrowRight size={16}/></button></form>{err&&<div className="inline-message"><AlertCircle size={16}/>{err}</div>}<p className="tiny-note">Administrator accounts are created and managed in Firebase Authentication.</p></div></main></>}
 
-function AdminShell({children,active}){const nav=useNavigate();return <div className="admin-layout"><aside className="sidebar"><Link to="/" className="brand"><span className="brand-mark"><img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" /></span></span><span>JDESIGN <i>STUDIO</i></span></Link><p className="side-label">WORKSPACE</p><Link className={active==='overview'?'active':''} to="/admin"><LayoutDashboard size={17}/> Overview</Link><Link className={active==='guests'?'active':''} to="/admin/guests"><Users size={17}/> Guest management</Link><Link className={active==='floor'?'active':''} to="/admin/floorplan"><Map size={17}/> Floor plan</Link><div className="sidebar-bottom"><span className="secure-tag"><LockKeyhole size={13}/> Private admin area</span><button className="side-logout" onClick={async()=>{if(auth)await signOut(auth);nav('/admin/login')}}><LogOut size={16}/> Sign out</button></div></aside><div className="admin-main"><div className="admin-top"><span>EVENT MANAGEMENT / <b>{active?.toUpperCase()}</b></span><span className="live-status"><span/> {firebaseReady?'Firebase connected':'Demo mode'}</span></div>{children}</div></div>}
+function AdminShell({children,active}){const nav=useNavigate();return <div className="admin-layout"><aside className="sidebar">
+  <Link to="/" className="brand">
+    <span className="brand-mark">
+      <img src={`${import.meta.env.BASE_URL}LOGO.png`} alt="JDesign Logo" className="brand-logo" />
+    </span>
+<span>JDESIGN <i>STUDIO</i></span></Link><p className="side-label">WORKSPACE</p><Link className={active==='overview'?'active':''} to="/admin"><LayoutDashboard size={17}/> Overview</Link><Link className={active==='guests'?'active':''} to="/admin/guests"><Users size={17}/> Guest management</Link><Link className={active==='floor'?'active':''} to="/admin/floorplan"><Map size={17}/> Floor plan</Link><div className="sidebar-bottom"><span className="secure-tag"><LockKeyhole size={13}/> Private admin area</span><button className="side-logout" onClick={async()=>{if(auth)await signOut(auth);nav('/admin/login')}}><LogOut size={16}/> Sign out</button></div></aside><div className="admin-main"><div className="admin-top"><span>EVENT MANAGEMENT / <b>{active?.toUpperCase()}</b></span><span className="live-status"><span/> {firebaseReady?'Firebase connected':'Demo mode'}</span></div>{children}</div></div>}
 function useAdminGate(){const [user,setUser]=useState(undefined);useEffect(()=>{if(!auth){setUser(null);return}return onAuthStateChanged(auth,async current=>{if(!current){setUser(null);return}try{const token=await getIdTokenResult(current); console.log('Firebase admin claims:', token.claims);setUser(token.claims.admin===true?current:null)}catch{setUser(null)}})},[]);return user}
 function Protected({children,active}){const user=useAdminGate();if(user===undefined)return <div className="loading-screen">Checking administrator access…</div>;if(!user)return <Navigate to="/admin/login" replace />;return <AdminShell active={active}>{children}</AdminShell>}
 
