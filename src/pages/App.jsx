@@ -130,29 +130,14 @@ function GuestHome(){
       <div className="result-details">
         <div>
           <span>TABLE</span>
-          <strong>{guest.tableNumber||'—'}</strong>
+          <strong>{guest.tableNumber || '—'}</strong>
         </div>
       
         <div>
           <span>SEATS RESERVED</span>
-          <strong>{Number(guest.seatCount||1)} {Number(guest.seatCount||1)===1?'Person':'People'}</strong>
-        </div>
-      
-        <div>
-          <span>SEAT NUMBER</span>
           <strong>
-            {guest.seatNumber
-              ? (Number(guest.seatCount||1)>1
-                ? `${guest.seatNumber}–${Number(guest.seatNumber)+Number(guest.seatCount||1)-1}`
-                : guest.seatNumber)
-              : '—'}
-          </strong>
-        </div>
-      
-        <div>
-          <span>GUEST</span>
-          <strong>
-            {guest.guestType==='walk-in'?'Guest':'Invited'}
+            {Number(guest.seatCount || 1)}{' '}
+            {Number(guest.seatCount || 1) === 1 ? 'Person' : 'People'}
           </strong>
         </div>
       </div>
