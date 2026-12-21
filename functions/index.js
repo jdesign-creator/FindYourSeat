@@ -9,7 +9,11 @@ const db = getFirestore();
 // Public callable: returns only matching name and seating details,
 // never the full guest list.
 exports.searchGuestByName = onCall({
-  cors: ['https://jdesign-creator.github.io'],
+  region: 'asia-southeast1',
+  cors: [
+    'https://jdesign-creator.github.io',
+    'https://findmyseat.quelykueh.com'
+  ],
   enforceAppCheck: true,
   maxInstances: 10
 }, async request => {

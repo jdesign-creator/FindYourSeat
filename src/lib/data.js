@@ -34,7 +34,7 @@ export async function searchGuestByName(name) {
     const normalized=name.trim().toLocaleLowerCase();
     return demoGuests.filter(g=>(g.name||'').toLocaleLowerCase().includes(normalized));
   }
-  const search = httpsCallable(getFunctions(app), 'searchGuestByName');
+  const search = httpsCallable(getFunctions(app, 'asia-southeast1'), 'searchGuestByName');
   const result = await search({name:name.trim()});
   return result.data.matches || [];
 }
