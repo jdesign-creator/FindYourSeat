@@ -315,24 +315,8 @@ const table =
   };
 });
                             
-const tableNums = [
-  ...new Set(imported.map(g => g.tableNumber).filter(Boolean))
-];
-
-const importedTables = tableNums.map(num => {
-  const existingTable = tables.find(
-    t => String(t.tableNumber) === String(num)
-  );
-
-  return existingTable
-    ? existingTable
-    : {
-        id: `t${num}`,
-        tableNumber: num,
-        capacity: 10,
-        ...getTestTableCoords(num)
-      };
-});
+const importedTables = [];
+                            
 try{await saveImportedData(imported,importedTables);setGuests(await loadGuests());setTables(await loadTables());setMessage(`Successfully imported ${imported.length} guest/group entries representing ${imported.reduce((s,g)=>s+g.seatCount,0)} people.`)}catch(e){setMessage(e.message)}}
 async function addWalkIn(e) {
   e.preventDefault();
