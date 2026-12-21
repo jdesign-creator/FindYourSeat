@@ -101,7 +101,7 @@ exports.deleteGuestRecord = onCall({
 });
 
 
-// Admin callable: delete all guest documents in batches.
+// Admin callable: clear all guest records and nested seat assignments.
 exports.clearAllGuestRecords = onCall({
   region: 'asia-southeast1',
   enforceAppCheck: true,
@@ -122,29 +122,45 @@ exports.clearAllGuestRecords = onCall({
     );
   }
 
-  let deletedCount = 0;
+  let deletedGuestCount = 0;
+  let deletedSeatCount = 0;
+
+  // 1. Delete guest documents.
   const guestsRef = db.collection('guests');
 
   while (true) {
     const snap = await guestsRef.limit(400).get();
-
-    if (snap.empty) {
-      break;
-    }
+    if (snap.empty) break;
 
     const batch = db.batch();
-
-    snap.docs.forEach(doc => {
-      batch.delete(doc.ref);
-    });
-
+    snap.docs.forEach(doc => batch.delete(doc.ref));
     await batch.commit();
 
-    deletedCount += snap.size;
+    deletedGuestCount += snap.size;
+  }
+
+  // 2. Delete nested seat assignments.
+  // Keep parent table documents and their configurations.
+  const tablesSnap = await db.collection('tables').get();
+
+  for (const tableDoc of tablesSnap.docs) {
+    const seatsRef = tableDoc.ref.collection('seats');
+
+    while (true) {
+      const seatsSnap = await seatsRef.limit(400).get();
+      if (seatsSnap.empty) break;
+
+      const batch = db.batch();
+      seatsSnap.docs.forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+
+      deletedSeatCount += seatsSnap.size;
+    }
   }
 
   return {
     success: true,
-    deletedCount
+    deletedGuestCount,
+    deletedSeatCount
   };
 });

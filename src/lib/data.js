@@ -5,6 +5,20 @@ import demoData from './demo-data.json';
 
 const demoGuests = demoData.guests;
 const demoTables = demoData.tables;
+export async function clearAllGuestRecords() {
+  if (!firebaseReady) {
+    throw new Error('Connect Firebase before clearing guest data.');
+  }
+
+  const clearRecords = httpsCallable(
+    getFunctions(app, 'asia-southeast1'),
+    'clearAllGuestRecords'
+  );
+
+  const result = await clearRecords();
+
+  return result.data;
+}
 export async function loadGuests() {
   if (!firebaseReady) return demoGuests;
   const snap = await getDocs(collection(db,'guests'));
