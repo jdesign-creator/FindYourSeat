@@ -195,10 +195,9 @@ function DashboardContent(){
   const sortedGuests=[...guests].sort((a,b)=>(a.name||'').localeCompare(b.name||'',undefined,{sensitivity:'base'}));
 
   async function clearAllGuests(){
-    if(!guests.length){setErr('There are no guest records to clear.');return;}
-    const confirmed=window.confirm(`WARNING: This will permanently delete ALL ${guests.length} guest records from the database. Tables and floor plan settings will not be deleted. Continue?`);
+    const confirmed=window.confirm(`WARNING: This will permanently delete ALL ${guests.length} guest records and all nested seat assignments. Table configurations and floor plan settings will not be deleted. Continue?`);
     if(!confirmed)return;
-    const typed=window.prompt('For final confirmation, type CLEAR (in capital letters) to permanently remove all guest records.');
+    const typed=window.prompt('For final confirmation, type CLEAR (in capital letters) to permanently remove all guest records and seat assignments.');
     if(typed!=='CLEAR'){setErr('Clear operation cancelled.');return;}
     setBusy(true);setErr('');
     try{
@@ -254,7 +253,7 @@ function DashboardContent(){
     <div className="panel" style={{marginTop:24}}>
       <div className="panel-head">
         <div><p className="eyebrow">ADMINISTRATOR CONTROLS</p><h2>Complete guest name list <span className="count-badge">{guests.length}</span></h2><p className="muted">Remove individual records or clear the complete guest list.</p></div>
-        <button type="button" className="danger-button" onClick={clearAllGuests} disabled={busy||guests.length===0} style={{background:'#8b302b',color:'#fff',border:0,borderRadius:8,padding:'11px 15px',cursor:busy?'wait':'pointer',display:'inline-flex',alignItems:'center',gap:8,opacity:(busy||guests.length===0)?0.6:1,whiteSpace:'nowrap'}}><Trash2 size={16}/>{busy?'Clearing…':'Clear All Guest Records'}</button>
+        <button type="button" className="danger-button" onClick={clearAllGuests} disabled={busy} style={{background:'#8b302b',color:'#fff',border:0,borderRadius:8,padding:'11px 15px',cursor:busy?'wait':'pointer',display:'inline-flex',alignItems:'center',gap:8,opacity:busy?0.6:1,whiteSpace:'nowrap'}}><Trash2 size={16}/>{busy?'Clearing…':'Clear All Guest Records'}</button>
       </div>
       <div style={{display:'flex',flexDirection:'column',gap:0}}>
         {sortedGuests.map(g=><div key={g.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,padding:'12px 4px',borderBottom:'1px solid rgba(185,154,93,.2)'}}>
