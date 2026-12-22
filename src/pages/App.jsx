@@ -185,6 +185,9 @@ function DashboardContent(){
   const [err,setErr]=useState('');
   const [busy,setBusy]=useState(false);
   const [busyGuest,setBusyGuest]=useState('');
+  const [editingGuestId,setEditingGuestId]=useState('');
+  const [editTableNumber,setEditTableNumber]=useState('');
+  const [savingGuestTable,setSavingGuestTable]=useState(false);
   useEffect(()=>{
     Promise.all([loadGuests(),loadTables()])
       .then(([g,t])=>{setGuests(g);setTables(t)})
@@ -228,6 +231,46 @@ function DashboardContent(){
     }finally{setBusyGuest('');}
   }
 
+  async function saveGuestTable(guest){
+    if(!editTableNumber){
+      setErr('Please select a destination table.');
+      return;
+    }
+
+    if(String(guest.tableNumber || '')===String(editTableNumber)){
+      setEditingGuestId('');
+      return;
+    }
+
+    setSavingGuestTable(true);
+    setErr('');
+
+    try{
+      const functions=getFunctions(getApp(),'asia-southeast1');
+      const updateTable=httpsCallable(functions,'updateGuestTable');
+
+      await updateTable({
+        guestId:guest.id,
+        tableNumber:String(editTableNumber)
+      });
+
+      const [updatedGuests,updatedTables]=await Promise.all([
+        loadGuests(),
+        loadTables()
+      ]);
+
+      setGuests(updatedGuests);
+      setTables(updatedTables);
+      setEditingGuestId('');
+      setErr(`"${guest.name}" has been moved to Table ${editTableNumber}.`);
+    }catch(e){
+      console.error('Update guest table failed:',e);
+      setErr(e?.message||'Could not update the guest table.');
+    }finally{
+      setSavingGuestTable(false);
+    }
+  }
+
   return <>
     <div className="page-heading">
       <div><p className="eyebrow">GOOD EVENING</p><h1>Event <em>overview</em></h1><p className="muted">A live view of your guest seating arrangements.</p></div>
@@ -259,7 +302,36 @@ function DashboardContent(){
       <div style={{display:'flex',flexDirection:'column',gap:0}}>
         {sortedGuests.map(g=><div key={g.id} style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,padding:'12px 4px',borderBottom:'1px solid rgba(185,154,93,.2)'}}>
           <div style={{minWidth:0,flex:1}}><b style={{display:'block',overflowWrap:'anywhere'}}>{g.name}</b><small style={{opacity:.72}}>Table {g.tableNumber||'Unassigned'} · {Number(g.seatCount||1)} pax · {g.guestType||'invited'}</small></div>
-          <button type="button" onClick={()=>removeGuest(g)} disabled={busy||busyGuest===g.id} aria-label={`Remove ${g.name}`} title={`Remove ${g.name}`} style={{background:'transparent',color:'#b94b43',border:'1px solid #b94b43',borderRadius:7,padding:'7px 10px',display:'inline-flex',alignItems:'center',gap:6,cursor:'pointer',flexShrink:0}}><Trash2 size={15}/>{busyGuest===g.id?'Removing…':'Remove'}</button>
+          <div style={{display:'flex',alignItems:'center',gap:7,flexWrap:'wrap',justifyContent:'flex-end'}}>
+            {editingGuestId===g.id ? <>
+              <select
+                value={editTableNumber}
+                onChange={e=>setEditTableNumber(e.target.value)}
+                disabled={savingGuestTable}
+                aria-label={`Select new table for ${g.name}`}
+                style={{background:'#211e19',color:'#f0dfb8',border:'1px solid #b99a5d',borderRadius:7,padding:'8px',maxWidth:130}}
+              >
+                <option value="">Select table</option>
+                {[...tables].sort((a,b)=>Number(a.tableNumber??a.id)-Number(b.tableNumber??b.id)).map(t=>{
+                  const number=String(t.tableNumber??t.id);
+                  return <option key={t.id||number} value={number}>Table {number}</option>;
+                })}
+              </select>
+              <button type="button" onClick={()=>saveGuestTable(g)} disabled={savingGuestTable||!editTableNumber} style={{background:'#b99a5d',color:'#211d16',border:0,borderRadius:7,padding:'8px 10px',cursor:'pointer',opacity:savingGuestTable||!editTableNumber?0.6:1}}>
+                {savingGuestTable?'Saving…':'Save'}
+              </button>
+              <button type="button" onClick={()=>setEditingGuestId('')} disabled={savingGuestTable} style={{background:'transparent',color:'#aaa',border:'1px solid #777',borderRadius:7,padding:'8px 10px',cursor:'pointer'}}>
+                Cancel
+              </button>
+            </> : <>
+              <button type="button" onClick={()=>{setEditingGuestId(g.id);setEditTableNumber(String(g.tableNumber||''));}} disabled={busy||savingGuestTable||busyGuest===g.id} style={{background:'transparent',color:'#d8bd82',border:'1px solid #b99a5d',borderRadius:7,padding:'7px 10px',cursor:'pointer',flexShrink:0}}>
+                Edit Table
+              </button>
+              <button type="button" onClick={()=>removeGuest(g)} disabled={busy||busyGuest===g.id||savingGuestTable} aria-label={`Remove ${g.name}`} title={`Remove ${g.name}`} style={{background:'transparent',color:'#b94b43',border:'1px solid #b94b43',borderRadius:7,padding:'7px 10px',display:'inline-flex',alignItems:'center',gap:6,cursor:'pointer',flexShrink:0}}>
+                <Trash2 size={15}/>{busyGuest===g.id?'Removing…':'Remove'}
+              </button>
+            </>}
+          </div>
         </div>)}
         {!sortedGuests.length&&<p className="muted" style={{padding:12}}>No guest records currently exist.</p>}
       </div>

@@ -238,3 +238,224 @@ exports.clearAllGuestRecords = onCall({
     deletedSeatCount
   };
 });
+
+// Admin callable: move an existing guest to another table.
+exports.updateGuestTable = onCall({
+  region: 'asia-southeast1',
+  enforceAppCheck: true,
+  maxInstances: 5
+}, async request => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'You must be signed in as an admin.');
+  }
+
+  if (request.auth.token.admin !== true) {
+    throw new HttpsError('permission-denied', 'Admin access is required.');
+  }
+
+  const guestId = String(request.data?.guestId || '').trim();
+  const newTableNumber = String(request.data?.tableNumber || '').trim();
+
+  if (!guestId || guestId.includes('/') || guestId.length > 1500) {
+    throw new HttpsError('invalid-argument', 'A valid guest ID is required.');
+  }
+
+  if (!/^\d{1,3}$/.test(newTableNumber)) {
+    throw new HttpsError('invalid-argument', 'A valid table number is required.');
+  }
+
+  const guestRef = db.collection('guests').doc(guestId);
+  const newTableRef = db.collection('tables').doc(newTableNumber);
+
+  const result = await db.runTransaction(async tx => {
+    const guestSnap = await tx.get(guestRef);
+
+    if (!guestSnap.exists) {
+      throw new HttpsError('not-found', 'Guest record was not found.');
+    }
+
+    const guest = guestSnap.data();
+    const oldTableNumber = String(guest.tableNumber || '').trim();
+    const seatCount = Number(guest.seatCount || 1);
+
+    if (!Number.isInteger(seatCount) || seatCount < 1) {
+      throw new HttpsError('failed-precondition', 'Guest pax count is invalid.');
+    }
+
+    if (oldTableNumber === newTableNumber) {
+      return {
+        success: true,
+        unchanged: true,
+        guestId,
+        tableNumber: newTableNumber
+      };
+    }
+
+    const oldTableRef = oldTableNumber
+      ? db.collection('tables').doc(oldTableNumber)
+      : null;
+
+    const tableRefs = [newTableRef];
+    if (oldTableRef) tableRefs.push(oldTableRef);
+
+    const tableSnaps = [];
+    for (const ref of tableRefs) {
+      tableSnaps.push(await tx.get(ref));
+    }
+
+    const newTableSnap = tableSnaps[0];
+
+    if (!newTableSnap.exists) {
+      throw new HttpsError('not-found', 'Destination table does not exist.');
+    }
+
+    if (oldTableRef && !tableSnaps[1].exists) {
+      throw new HttpsError('failed-precondition', 'Original table does not exist.');
+    }
+
+    const capacity = Number(newTableSnap.data().capacity ?? 10);
+
+    if (!Number.isInteger(capacity) || capacity < seatCount) {
+      throw new HttpsError('failed-precondition', 'Destination table capacity is invalid or too small.');
+    }
+
+    const newGuestsSnap = await tx.get(
+      db.collection('guests').where('tableNumber', '==', newTableNumber)
+    );
+
+    const oldGuestsSnap = oldTableRef
+      ? await tx.get(
+          db.collection('guests').where('tableNumber', '==', oldTableNumber)
+        )
+      : null;
+
+    const newSeatsSnap = await tx.get(
+      newTableRef.collection('seats')
+    );
+
+    const oldSeatsSnap = oldTableRef
+      ? await tx.get(oldTableRef.collection('seats'))
+      : null;
+
+    const occupied = new Set(
+      newSeatsSnap.docs
+        .filter(seatDoc => seatDoc.data().guestId !== guestId)
+        .map(seatDoc => Number(seatDoc.id))
+        .filter(Number.isInteger)
+    );
+
+    // Also reserve seats recorded in guest documents, in case
+    // an existing guest's seat documents are missing.
+    for (const guestDoc of newGuestsSnap.docs) {
+      if (guestDoc.id === guestId) continue;
+
+      const existingGuest = guestDoc.data();
+      const existingStart = Number(existingGuest.seatNumber);
+      const existingCount = Number(existingGuest.seatCount || 1);
+
+      if (
+        Number.isInteger(existingStart) &&
+        existingStart > 0 &&
+        Number.isInteger(existingCount) &&
+        existingCount > 0
+      ) {
+        for (
+          let seat = existingStart;
+          seat < existingStart + existingCount;
+          seat++
+        ) {
+          occupied.add(seat);
+        }
+      }
+    }
+
+    let startSeat = null;
+
+    for (let candidate = 1; candidate <= capacity - seatCount + 1; candidate++) {
+      let available = true;
+
+      for (let seat = candidate; seat < candidate + seatCount; seat++) {
+        if (occupied.has(seat)) {
+          available = false;
+          break;
+        }
+      }
+
+      if (available) {
+        startSeat = candidate;
+        break;
+      }
+    }
+
+    if (startSeat === null) {
+      throw new HttpsError(
+        'failed-precondition',
+        `Table ${newTableNumber} does not have ${seatCount} consecutive available seats.`
+      );
+    }
+
+    const newReservedPax = newGuestsSnap.docs
+      .filter(docSnap => docSnap.id !== guestId)
+      .reduce((sum, docSnap) => sum + Number(docSnap.data().seatCount || 1), 0)
+      + seatCount;
+
+    if (newReservedPax > capacity) {
+      throw new HttpsError('failed-precondition', 'Destination table does not have enough capacity.');
+    }
+
+    let oldReservedPax = 0;
+
+    if (oldGuestsSnap) {
+      oldReservedPax = oldGuestsSnap.docs
+        .filter(docSnap => docSnap.id !== guestId)
+        .reduce((sum, docSnap) => sum + Number(docSnap.data().seatCount || 1), 0);
+    }
+
+    // All reads are complete. Begin writes.
+    if (oldSeatsSnap) {
+      oldSeatsSnap.docs.forEach(seatDoc => {
+        if (seatDoc.data().guestId === guestId) {
+          tx.delete(seatDoc.ref);
+        }
+      });
+    }
+
+    for (let seat = startSeat; seat < startSeat + seatCount; seat++) {
+      tx.set(newTableRef.collection('seats').doc(String(seat)), {
+        guestId,
+        guestName: guest.name || '',
+        partySeatCount: seatCount,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+
+    tx.update(guestRef, {
+      tableNumber: newTableNumber,
+      seatNumber: startSeat,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    tx.update(newTableRef, {
+      reservedPax: newReservedPax,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    if (oldTableRef) {
+      tx.update(oldTableRef, {
+        reservedPax: oldReservedPax,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+
+    return {
+      success: true,
+      guestId,
+      oldTableNumber,
+      tableNumber: newTableNumber,
+      seatNumber: startSeat,
+      seatCount
+    };
+  });
+
+  return result;
+});
