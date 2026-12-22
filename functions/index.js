@@ -1,7 +1,10 @@
 
 const {onCall, HttpsError} = require('firebase-functions/v2/https');
 const {initializeApp} = require('firebase-admin/app');
-const {getFirestore} = require('firebase-admin/firestore');
+const {
+  getFirestore,
+  FieldValue
+} = require('firebase-admin/firestore');
 
 initializeApp();
 const db = getFirestore();
@@ -55,8 +58,7 @@ exports.searchGuestByName = onCall({
   return {matches};
 });
 
-
-// Admin callable: delete one guest document by its Firestore document ID.
+// Admin callable: delete guest and associated seat assignments.
 exports.deleteGuestRecord = onCall({
   region: 'asia-southeast1',
   enforceAppCheck: true,
@@ -87,22 +89,90 @@ exports.deleteGuestRecord = onCall({
   }
 
   const guestRef = db.collection('guests').doc(guestId);
-  const guestSnap = await guestRef.get();
 
-  if (!guestSnap.exists) {
-    throw new HttpsError(
-      'not-found',
-      'Guest record was not found.'
-    );
-  }
+  await db.runTransaction(async tx => {
+    const guestSnap = await tx.get(guestRef);
 
-  await guestRef.delete();
+    if (!guestSnap.exists) {
+      throw new HttpsError(
+        'not-found',
+        'Guest record was not found.'
+      );
+    }
+
+    const guest = guestSnap.data();
+    const tableNumber = String(guest.tableNumber || '');
+    const start = Math.max(1, Number(guest.seatNumber || 1));
+    const count = Math.max(1, Number(guest.seatCount || 1));
+
+    let tableRef = null;
+    let tableSnap = null;
+    let tableGuestsSnap = null;
+    const seatRefs = [];
+
+    if (tableNumber) {
+      tableRef = db.collection('tables').doc(tableNumber);
+
+      // Read table and all remaining guests assigned to it.
+      tableSnap = await tx.get(tableRef);
+      tableGuestsSnap = await tx.get(
+        db.collection('guests')
+          .where('tableNumber', '==', tableNumber)
+      );
+
+      if (!tableSnap.exists) {
+        throw new HttpsError(
+          'failed-precondition',
+          'The guest table no longer exists.'
+        );
+      }
+
+      // Read seat records before performing any transaction writes.
+      for (let seat = start; seat < start + count; seat++) {
+        const seatRef = tableRef
+          .collection('seats')
+          .doc(String(seat));
+
+        const seatSnap = await tx.get(seatRef);
+
+        if (
+          seatSnap.exists &&
+          seatSnap.data().guestId === guestId
+        ) {
+          seatRefs.push(seatRef);
+        }
+      }
+    }
+
+    // All reads are complete. Begin writes.
+    tx.delete(guestRef);
+
+    for (const seatRef of seatRefs) {
+      tx.delete(seatRef);
+    }
+
+    if (tableNumber && tableSnap && tableGuestsSnap) {
+      const remainingPax = tableGuestsSnap.docs
+        .filter(docSnap => docSnap.id !== guestId)
+        .reduce((total, docSnap) => {
+          const pax = Number(docSnap.data().seatCount || 1);
+          return total + (Number.isFinite(pax) && pax > 0 ? pax : 1);
+        }, 0);
+
+      tx.update(tableRef, {
+        reservedPax: remainingPax,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+  });
 
   return {
     success: true,
     guestId
   };
 });
+
+
 
 
 // Admin callable: clear all guest records and nested seat assignments.

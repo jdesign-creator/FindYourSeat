@@ -38,100 +38,448 @@ export async function searchGuestByName(name) {
   const result = await search({name:name.trim()});
   return result.data.matches || [];
 }
+
+
 export async function saveImportedData(guests, tables) {
-  if (!firebaseReady) throw new Error('Connect Firebase before importing live guest data.');
-    // Automatically allocate sequential seat numbers per table
-  // when the CSV does not provide a seatNumber.
-  const nextSeatByTable = new Map();
-  
-  const normalizedGuests = guests.map(guest => {
-    const tableNumber = String(guest.tableNumber ?? '').trim();
-    const seatCount = Math.max(1, Number(guest.seatCount || 1));
-  
-    if (!tableNumber) {
-      return {
-        ...guest,
-        seatCount
-      };
+  if (!firebaseReady) {
+    throw new Error('Connect Firebase before importing live guest data.');
+  }
+
+  // Floor-plan-only save: preserve all guest and seat records.
+  if (!guests.length) {
+    for (let offset = 0; offset < tables.length; offset += 450) {
+      const batch = writeBatch(db);
+
+      tables.slice(offset, offset + 450).forEach(table => {
+        batch.set(
+          doc(db, 'tables', String(table.tableNumber)),
+          { ...table, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+      });
+
+      await batch.commit();
     }
-  
-    const providedSeatNumber =
-      guest.seatNumber !== undefined &&
-      guest.seatNumber !== null &&
-      String(guest.seatNumber).trim() !== '';
-  
-    const startSeat = providedSeatNumber
-      ? Number(guest.seatNumber)
-      : (nextSeatByTable.get(tableNumber) || 1);
-  
-    if (!Number.isInteger(startSeat) || startSeat < 1) {
+
+    return;
+  }
+
+  const normalizeName = name =>
+    String(name || '').trim().toLocaleLowerCase();
+
+  // Read existing guest records.
+  const guestsSnap = await getDocs(collection(db, 'guests'));
+
+  const existingGuests = guestsSnap.docs.map(d => ({
+    id: d.id,
+    ...d.data()
+  }));
+
+  const existingByName = new Map();
+
+  for (const guest of existingGuests) {
+    const key = normalizeName(guest.name);
+    if (!key) continue;
+
+    if (!existingByName.has(key)) {
+      existingByName.set(key, []);
+    }
+
+    existingByName.get(key).push(guest);
+  }
+
+  // Validate CSV names and match existing guests.
+  const seenNames = new Set();
+  const affectedIds = new Set();
+  const updatedGuests = [];
+
+  for (const guest of guests) {
+    const key = normalizeName(guest.name);
+
+    if (!key) {
+      throw new Error('A guest name is missing.');
+    }
+
+    if (seenNames.has(key)) {
+      throw new Error(`Duplicate guest name in CSV: ${guest.name}.`);
+    }
+
+    seenNames.add(key);
+
+    const matches = existingByName.get(key) || [];
+
+    if (matches.length > 1) {
       throw new Error(
-        `Invalid seat number for guest ${guest.name}.`
+        `Multiple existing records found for "${guest.name}". ` +
+        'Please resolve the duplicate before importing.'
       );
     }
-  
-    nextSeatByTable.set(
-      tableNumber,
-      Math.max(
-        nextSeatByTable.get(tableNumber) || 1,
-        startSeat + seatCount
-      )
-    );
-  
-    return {
+
+    const existing = matches[0];
+
+    const id = existing?.id || guest.id;
+
+    if (!id) {
+      throw new Error(`Missing guest ID for ${guest.name}.`);
+    }
+
+    if (existing) affectedIds.add(id);
+
+    updatedGuests.push({
+      ...(existing || {}),
       ...guest,
-      seatCount,
-      seatNumber: startSeat
-    };
-  });
-  
-  const occupiedRanges=new Set();
-  for (const guest of normalizedGuests) {
-    const count=Math.max(1,Number(guest.seatCount||1));
-    const start=Math.max(1,Number(guest.seatNumber||1));
-    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) {
-      const seatKey=`${guest.tableNumber}:${seat}`;
-      if (occupiedRanges.has(seatKey)) throw new Error(`CSV contains overlapping allocations for table ${guest.tableNumber}, seat ${seat}.`);
-      occupiedRanges.add(seatKey);
+      id,
+      name: guest.name.trim(),
+      nameLower: key,
+      tableNumber: String(guest.tableNumber || '').trim(),
+      seatCount: Number(guest.seatCount || 1)
+    });
+  }
+
+  // Keep existing guests absent from the CSV.
+  const updatedById = new Map(
+    updatedGuests.map(guest => [guest.id, guest])
+  );
+
+  const finalGuests = existingGuests.map(
+    guest => updatedById.get(guest.id) || guest
+  );
+
+  for (const guest of updatedGuests) {
+    if (!existingGuests.some(existing => existing.id === guest.id)) {
+      finalGuests.push(guest);
     }
   }
-  const seatRefs=[];
-  for (const guest of normalizedGuests) {
-    const count=Math.max(1,Number(guest.seatCount||1));
-    const start=Math.max(1,Number(guest.seatNumber||1));
-    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) seatRefs.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),guest});
+
+  // Validate guest details.
+  for (const guest of finalGuests) {
+    const count = Number(guest.seatCount || 1);
+
+    if (!Number.isInteger(count) || count < 1) {
+      throw new Error(`Invalid pax count for ${guest.name}.`);
+    }
   }
-  const existingSeats=await Promise.all(seatRefs.map(item=>getDoc(item.ref)));
-  existingSeats.forEach((snap, i) => {
-  if (
-    snap.exists() &&
-    snap.data().guestId !== seatRefs[i].guest.id
-  ) {
-    throw new Error(
-      `Seat conflict: Table ${seatRefs[i].guest.tableNumber}, ` +
-      `Seat ${seatRefs[i].ref.id} is already assigned to ` +
-      `${snap.data().guestName || 'another guest'}.`
+
+  // Read table configuration and all existing seat documents.
+  const tableSnap = await getDocs(collection(db, 'tables'));
+  const tableConfigs = new Map();
+  const originalSeats = new Map();
+
+  for (const tableDoc of tableSnap.docs) {
+    const config = tableDoc.data();
+
+    tableConfigs.set(tableDoc.id, config);
+
+    const seatSnap = await getDocs(
+      collection(db, 'tables', tableDoc.id, 'seats')
+    );
+
+    const seatMap = new Map();
+
+    seatSnap.docs.forEach(seatDoc => {
+      seatMap.set(seatDoc.id, seatDoc.data());
+    });
+
+    originalSeats.set(tableDoc.id, seatMap);
+  }
+
+  // Calculate final occupancy using all retained and updated guests.
+  const paxByTable = new Map();
+
+  for (const guest of finalGuests) {
+    const tableNumber = String(guest.tableNumber || '').trim();
+
+    if (!tableNumber) continue;
+
+    if (!tableConfigs.has(tableNumber)) {
+      throw new Error(
+        `Table ${tableNumber} does not exist. Please check the CSV.`
+      );
+    }
+
+    paxByTable.set(
+      tableNumber,
+      (paxByTable.get(tableNumber) || 0) +
+        Number(guest.seatCount || 1)
     );
   }
-});
+
+  for (const [tableNumber, pax] of paxByTable) {
+    const capacity = Number(
+      tableConfigs.get(tableNumber).capacity ?? 10
+    );
+
+    if (!Number.isFinite(capacity) || capacity < 1) {
+      throw new Error(`Table ${tableNumber} has invalid capacity.`);
+    }
+
+    if (pax > capacity) {
+      throw new Error(
+        `Table ${tableNumber} exceeds capacity. ` +
+        `${pax} seats required, but capacity is ${capacity}.`
+      );
+    }
+  }
+
+  // Reserve seats belonging to unaffected guests and orphaned records.
+  const occupiedByTable = new Map();
+
+  for (const [tableNumber, original] of originalSeats) {
+    const occupied = new Map();
+
+    for (const [seatNumber, seat] of original) {
+      if (!affectedIds.has(seat.guestId)) {
+        occupied.set(seatNumber, seat);
+      }
+    }
+
+    occupiedByTable.set(tableNumber, occupied);
+  }
+
+  const allocatedGuests = [];
+  const preservedStarts = new Map();
+  const preservedSeatKeys = new Set();
+
+  // PASS 1: Preserve valid existing assignments before allocating anything.
+  for (const guest of updatedGuests) {
+    if (!guest.tableNumber) continue;
+
+    const tableNumber = guest.tableNumber;
+    const required = Number(guest.seatCount);
+
+    const existing = existingGuests.find(
+      item => item.id === guest.id
+    );
+
+    if (!existing ||
+        String(existing.tableNumber || '') !== tableNumber) {
+      continue;
+    }
+
+    const original = originalSeats.get(tableNumber) || new Map();
+
+    const previousSeats = [...original.entries()]
+      .filter(([, seat]) => seat.guestId === guest.id)
+      .map(([number]) => Number(number))
+      .sort((a, b) => a - b);
+
+    const capacity = Number(
+      tableConfigs.get(tableNumber).capacity ?? 10
+    );
+
+    const validRange =
+      previousSeats.length === required &&
+      previousSeats.every(Number.isInteger) &&
+      previousSeats[0] >= 1 &&
+      previousSeats[previousSeats.length - 1] <= capacity &&
+      previousSeats.every(
+        (seat, index) =>
+          index === 0 || seat === previousSeats[index - 1] + 1
+      );
+
+    if (!validRange) continue;
+
+    const startSeat = previousSeats[0];
+    const occupied = occupiedByTable.get(tableNumber);
+
+    let conflict = false;
+
+    for (let seat = startSeat;
+      seat < startSeat + required;
+      seat++
+    ) {
+      if (occupied.has(String(seat))) {
+        conflict = true;
+        break;
+      }
+    }
+
+    if (conflict) continue;
+
+    preservedStarts.set(guest.id, startSeat);
+
+    for (let seat = startSeat;
+      seat < startSeat + required;
+      seat++
+    ) {
+      preservedSeatKeys.add(`${tableNumber}/${seat}`);
+    }
+
+    for (let seat = startSeat;
+      seat < startSeat + required;
+      seat++
+    ) {
+      occupied.set(String(seat), {
+        guestId: guest.id,
+        guestName: guest.name,
+        partySeatCount: required
+      });
+    }
+  }
+
+  // PASS 2: Allocate seats to new or changed guests.
+  for (const guest of updatedGuests) {
+    const tableNumber = guest.tableNumber;
+
+    if (!tableNumber) {
+      const unassigned = { ...guest };
+      delete unassigned.seatNumber;
+      allocatedGuests.push(unassigned);
+      continue;
+    }
+
+    const required = Number(guest.seatCount);
+    const occupied = occupiedByTable.get(tableNumber);
+    const capacity = Number(
+      tableConfigs.get(tableNumber).capacity ?? 10
+    );
+
+    let startSeat = preservedStarts.get(guest.id);
+
+    if (startSeat === undefined) {
+      let found = false;
+
+      for (let candidate = 1;
+        candidate <= capacity - required + 1;
+        candidate++
+      ) {
+        let available = true;
+
+        for (let seat = candidate;
+          seat < candidate + required;
+          seat++
+        ) {
+          if (occupied.has(String(seat))) {
+            available = false;
+            break;
+          }
+        }
+
+        if (available) {
+          startSeat = candidate;
+          found = true;
+          break;
+        }
+      }
+
+      if (!found) {
+        throw new Error(
+          `Not enough available consecutive seats at Table ${tableNumber} ` +
+          `for ${guest.name} (${required} pax).`
+        );
+      }
+
+      for (let seat = startSeat;
+        seat < startSeat + required;
+        seat++
+      ) {
+        occupied.set(String(seat), {
+          guestId: guest.id,
+          guestName: guest.name,
+          partySeatCount: required
+        });
+      }
+    }
+
+    allocatedGuests.push({
+      ...guest,
+      seatNumber: startSeat
+    });
+  }
+
+  // Prepare all writes only after every validation succeeds.
   const writes = [];
 
-for (const table of tables) {
-  writes.push({
-    ref: doc(db, 'tables', String(table.tableNumber)),
-    data: table,
-    merge: true
-  });
-}
-  
-for (const guest of normalizedGuests) {
-    const count=Math.max(1,Number(guest.seatCount||1));
-    const start=Math.max(1,Number(guest.seatNumber||1));
-    writes.push({ref:doc(db,'guests',guest.id),data:{...guest,seatCount:count,nameLower:guest.name.toLocaleLowerCase(),updatedAt:serverTimestamp()},merge:true});
-    if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) writes.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),data:{guestId:guest.id,guestName:guest.name,partySeatCount:count,updatedAt:serverTimestamp()},merge:true});
+  // Delete previous seat records belonging to imported existing guests.
+  for (const [tableNumber, seatMap] of originalSeats) {
+    for (const [seatNumber, seat] of seatMap) {
+      if (
+        affectedIds.has(seat.guestId) &&
+        !preservedSeatKeys.has(`${tableNumber}/${seatNumber}`)
+      ) {
+        writes.push({
+          type: 'delete',
+          ref: doc(
+            db,
+            'tables',
+            tableNumber,
+            'seats',
+            seatNumber
+          )
+        });
+      }
+    }
   }
-  for(let offset=0;offset<writes.length;offset+=450){const batch=writeBatch(db);writes.slice(offset,offset+450).forEach(w=>batch.set(w.ref,w.data,{merge:w.merge}));await batch.commit();}
+
+  // Save updated guest documents and new seat assignments.
+  for (const guest of allocatedGuests) {
+    writes.push({
+      type: 'set',
+      ref: doc(db, 'guests', guest.id),
+      data: {
+        ...guest,
+        updatedAt: serverTimestamp()
+      }
+    });
+
+    if (guest.tableNumber) {
+      for (let seat = guest.seatNumber;
+        seat < guest.seatNumber + guest.seatCount;
+        seat++
+      ) {
+        if (preservedSeatKeys.has(`${guest.tableNumber}/${seat}`)) {
+          continue;
+        }
+
+        writes.push({
+          type: 'set',
+          ref: doc(
+            db,
+            'tables',
+            guest.tableNumber,
+            'seats',
+            String(seat)
+          ),
+          data: {
+            guestId: guest.id,
+            guestName: guest.name,
+            partySeatCount: guest.seatCount,
+            updatedAt: serverTimestamp()
+          }
+        });
+      }
+    }
+  }
+
+  // Update reservedPax for every table using the final guest records.
+  for (const [tableNumber] of tableConfigs) {
+    writes.push({
+      type: 'set',
+      ref: doc(db, 'tables', tableNumber),
+      data: {
+        reservedPax: paxByTable.get(tableNumber) || 0,
+        updatedAt: serverTimestamp()
+      }
+    });
+  }
+
+  // Commit in Firestore-safe batch sizes.
+  for (let offset = 0; offset < writes.length; offset += 450) {
+    const batch = writeBatch(db);
+
+    writes.slice(offset, offset + 450).forEach(write => {
+      if (write.type === 'delete') {
+        batch.delete(write.ref);
+      } else {
+        batch.set(write.ref, write.data, { merge: true });
+      }
+    });
+
+    await batch.commit();
+  }
 }
+
+
 export async function saveFloorPlanUrl(url) {
   if (!firebaseReady) throw new Error('Connect Firebase before saving the floor plan.');
   await setDoc(doc(db,'settings','event'),{floorPlanUrl:url,updatedAt:serverTimestamp()},{merge:true});

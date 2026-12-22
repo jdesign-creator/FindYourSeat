@@ -220,6 +220,7 @@ function DashboardContent(){
       const removeOne=httpsCallable(functions,'deleteGuestRecord');
       await removeOne({guestId:guest.id});
       setGuests(await loadGuests());
+      setTables(await loadTables());
       setErr(`Guest "${guest.name}" has been removed.`);
     }catch(e){
       console.error('Remove guest failed:',e);
