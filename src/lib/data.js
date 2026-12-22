@@ -102,7 +102,18 @@ export async function saveImportedData(guests, tables) {
     if (guest.tableNumber) for(let seat=start;seat<start+count;seat++) seatRefs.push({ref:doc(db,'tables',String(guest.tableNumber),'seats',String(seat)),guest});
   }
   const existingSeats=await Promise.all(seatRefs.map(item=>getDoc(item.ref)));
-  existingSeats.forEach((snap,i)=>{if(snap.exists()&&snap.data().guestId!==seatRefs[i].guest.id)throw new Error(`An assigned seat already exists in Firebase (${seatRefs[i].guest.tableNumber}, seat). Clear or review the previous import before retrying.`)});
+  existingSeats.forEach((snap, i) => {
+  if (
+    snap.exists() &&
+    snap.data().guestId !== seatRefs[i].guest.id
+  ) {
+    throw new Error(
+      `Seat conflict: Table ${seatRefs[i].guest.tableNumber}, ` +
+      `Seat ${seatRefs[i].ref.id} is already assigned to ` +
+      `${snap.data().guestName || 'another guest'}.`
+    );
+  }
+});
   const writes = [];
 
 for (const table of tables) {
